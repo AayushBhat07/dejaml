@@ -15,3 +15,16 @@ keywords:
   - machine learning
   - LLM agents
   - Docker
+references:
+  - type: article
+    title: "Can a Blinded Harness Detect Agents Chasing Reported Numbers? Lessons from a Pilot"
+    authors:
+      - family-names: Bhat
+        given-names: Aayush
+        orcid: "https://orcid.org/0009-0006-5651-8003"
+    year: 2026
+    publisher:
+      name: Zenodo
+    doi: 10.5281/zenodo.24637406
+    url: "https://doi.org/10.5281/zenodo.24637406"
+    notes: "Preprint"

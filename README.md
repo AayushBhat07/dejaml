@@ -188,7 +188,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design.
 | Feasibility and Viability Report | [Google Drive](https://drive.google.com/file/d/19AX60ahRFLepMB1xA5EPDSIbxTMh5W-6/view?usp=drive_link) |
 | Feasibility and Viability video | [Watch](docs/media/dejaml-feasibility-and-viability.mp4) |
 | Review video | _Link coming soon_ <!-- TODO: add the review video link --> |
-| Research paper | _Link coming soon_ <!-- TODO: add the research paper link --> |
+| Research paper (preprint) | Bhat, A. (2026). *Can a Blinded Harness Detect Agents Chasing Reported Numbers? Lessons from a Pilot.* Zenodo. [doi:10.5281/zenodo.24637406](https://doi.org/10.5281/zenodo.24637406) |
 | LinkedIn post 1 | _Link coming soon_ <!-- TODO: add LinkedIn post 1 --> |
 | LinkedIn post 2 | _Link coming soon_ <!-- TODO: add LinkedIn post 2 --> |
 | LinkedIn post 3 | _Link coming soon_ <!-- TODO: add LinkedIn post 3 --> |
