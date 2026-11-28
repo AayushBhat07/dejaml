@@ -18,7 +18,8 @@ Built by [Aayush Bhat](https://aayush-receipts.vercel.app/#exhibit-a) ·
 [GitHub](https://github.com/AayushBhat07/dejaml) ·
 [YouTube](https://www.youtube.com/@ParthNaukudkar-q5g) ·
 [Instagram](https://www.instagram.com/de_ja_ml/?hl=en) ·
-[Working Report](https://drive.google.com/file/d/1UcDQmQssNe_REx6-ZFwt4cVscvJiiDXD/view?usp=sharing)
+[Working Report](https://drive.google.com/file/d/1UcDQmQssNe_REx6-ZFwt4cVscvJiiDXD/view?usp=sharing) ·
+[Preprint](https://doi.org/10.5281/zenodo.24637406)
 
 </div>
 
@@ -180,6 +181,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design.
 | Resource | Link |
 |---|---|
 | GitHub repository | <https://github.com/AayushBhat07/dejaml> |
+| Preprint: *Can a Blinded Harness Detect Agents Chasing Reported Numbers? Lessons from a Pilot* (Zenodo, Nov 2026) | [doi:10.5281/zenodo.24637406](https://doi.org/10.5281/zenodo.24637406) |
 | Inside DéjàML, the interactive 3D explainer | <https://aayushbhat07.github.io/dejaml/> ([source](site/)) |
 | YouTube | <https://www.youtube.com/@ParthNaukudkar-q5g> |
 | Instagram | [@de_ja_ml](https://www.instagram.com/de_ja_ml/?hl=en) |
