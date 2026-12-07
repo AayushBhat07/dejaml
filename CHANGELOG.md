@@ -9,6 +9,9 @@ in [docs/phases/](docs/phases/).
 
 ### Added
 
+- `npm run setup`: one command from a fresh clone to the app in the browser
+  (prerequisite doctor, hidden-key provider step, quick bootstrap skipped when
+  nothing changed, start), and `npm run doctor` on its own (#30).
 - Software paper for Science of Computer Programming (`paper/scp/`),
   contributing guide, code of conduct, citation file and this changelog.
 

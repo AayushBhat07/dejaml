@@ -113,6 +113,12 @@ Rehearse repeatedly, cache permitted inputs, retain a labelled prior-run report 
 
 Tooling and runbook done; the real rehearsals, recording, and freeze run on the development Mac (see the phase note and `docs/runbooks/DEMO.md`).
 
+### 5.4 One-command setup — `IN PROGRESS`
+
+`npm run setup` takes a fresh clone to the app open in the browser: `npm run doctor` reports every missing prerequisite at once with its fix, a provider step writes the key to `.env.local` (0600) without echoing or printing it, the bootstrap runs with `--quick` and is skipped while its stamp matches, and the API (or the labelled replay) starts. Non-interactive for CI. The optional Docker Compose route was left out. Built and tested in the cloud; the clean-Mac acceptance run is pending.
+
+See `docs/phases/phase-05/subphase-05-04-one-command-setup.md`.
+
 ## Phase 6 — Semantic audit and future auto-execution
 
 ### 6.1 Audit Agent — `DONE`
