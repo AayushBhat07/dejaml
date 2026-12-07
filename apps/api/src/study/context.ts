@@ -69,6 +69,13 @@ export type StudyConfig = {
    * A plan may apply only constraints listed here; each one used is reported.
    */
   trustedConstraints: Array<{ requirement: string; reason: string }>;
+  /**
+   * Repeats of the approved official command, run by code after an engineer's measured run (#12): 0 to 4,
+   * default 0 here (the server sets DEJAML_REPEAT_RUNS, default 2). Their spread sets the prediction interval.
+   */
+  repeatRuns?: number;
+  /** Repeats are skipped when they would take more than this share of the lab time limit (default 0.5). */
+  repeatMaxShare?: number;
 };
 
 // ---------------------------------------------------------------------------

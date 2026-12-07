@@ -123,6 +123,7 @@ const api = createApiServer({
       agentWallClockScale: Math.min(10, Math.max(1, number("DEJAML_AGENT_WALL_CLOCK_SCALE", 1))),
       ...(process.env.DEJAML_CONTEXT_TOKENS ? { contextTokens: Math.max(8_000, number("DEJAML_CONTEXT_TOKENS", 0)) } : {}),
       trustedConstraints,
+      repeatRuns: Math.min(4, Math.max(0, Math.floor(number("DEJAML_REPEAT_RUNS", 2)))),
     },
   },
   webRoot: join(projectRoot, "apps/web/dist"),

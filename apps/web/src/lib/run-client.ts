@@ -95,7 +95,23 @@ export type ReportSummary = {
   checks: Array<{ name: string; passed: boolean; explanation: string }>;
   hypotheses: string[];
   reviews: Array<{ engineer: string; verdict: string; equivalence: string | null; summary: string | null; concerns: string[] }>;
+  /** What the study cost and how long it took (#16); absent in older reports. */
+  costTime?: CostTime | null;
+  /** The representative engineer's runs of the approved command and their 95% prediction interval (#12). */
+  runs?: RunSpreadSummary | null;
 };
+
+export type CostTime = {
+  wallMs: number | null;
+  labMs: number | null;
+  costUsd: number | null;
+  unpricedAgents: string[];
+  inputTokens: number;
+  outputTokens: number;
+  modelCalls: number;
+};
+
+export type RunSpreadSummary = { values: number[]; mean: number | null; halfWidth: number | null };
 
 /** Where replayed events came from, so the UI can label them honestly. */
 export type ReplaySource = { kind: "prepared" } | { kind: "recorded"; runId: string; recordedAt: string };
@@ -206,6 +222,8 @@ export function summarizeReport(raw: unknown): ReportSummary | null {
     hypotheses: (Array.isArray(assessment.discrepancyHypotheses) ? assessment.discrepancyHypotheses : []).filter(
       (item): item is string => typeof item === "string",
     ),
+    costTime: costTimeFrom(study),
+    runs: runsFrom(result),
     reviews: engineers.flatMap((engineer) => {
       const review = record(engineer.review);
       if (typeof review.verdict !== "string") return [];
@@ -220,6 +238,29 @@ export function summarizeReport(raw: unknown): ReportSummary | null {
       ];
     }),
   };
+}
+
+function costTimeFrom(study: Record<string, unknown>): CostTime | null {
+  if (!study.usage && !study.timing) return null;
+  const usage = record(study.usage);
+  const timing = record(study.timing);
+  return {
+    wallMs: num(timing.wallMs),
+    labMs: num(timing.labMs),
+    costUsd: num(usage.costUsd),
+    unpricedAgents: texts(usage.unpricedAgents),
+    inputTokens: num(usage.inputTokens) ?? 0,
+    outputTokens: num(usage.outputTokens) ?? 0,
+    modelCalls: num(usage.providerAttempts) ?? 0,
+  };
+}
+
+function runsFrom(result: Record<string, unknown>): RunSpreadSummary | null {
+  const values = Array.isArray(result.observedValues)
+    ? result.observedValues.map(num).filter((value): value is number => value !== null)
+    : [];
+  if (values.length === 0) return null;
+  return { values, mean: num(result.observedMean), halfWidth: num(result.intervalHalfWidth) };
 }
 
 /** Reconnect delays after the browser gives up on a stream: 1 s, 2 s, 4 s, then at most 15 s. */

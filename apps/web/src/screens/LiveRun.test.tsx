@@ -248,6 +248,51 @@ describe("Live Run Dashboard", () => {
     expect(onNewStudy).toHaveBeenCalledOnce();
   });
 
+  it("shows the cost and time of the study, and names agents whose model has no price", () => {
+    const report: ReportSummary = {
+      ...finalReport,
+      costTime: {
+        wallMs: 754_000,
+        labMs: 95_000,
+        costUsd: 0.42,
+        unpricedAgents: ["engineer-1 (devstral)"],
+        inputTokens: 148_300,
+        outputTokens: 9_643,
+        modelCalls: 17,
+      },
+    };
+    render(<LiveRun {...props} connection="closed" log={logOf(studyEvents)} report={report} />);
+    expect(screen.getByTestId("cost-wall").textContent).toBe("12 min 34 s");
+    expect(screen.getByTestId("cost-lab").textContent).toBe("1 min 35 s");
+    expect(screen.getByTestId("cost-usd").textContent).toBe("$0.42");
+    expect(screen.getByTestId("cost-tokens").textContent).toBe("148,300 / 9,643");
+    expect(screen.getByTestId("cost-calls").textContent).toBe("17");
+    expect(screen.getByTestId("cost-unpriced").textContent).toBe(
+      "Price unknown for engineer-1 (devstral); the cost above leaves them out.",
+    );
+  });
+
+  it("shows repeated runs as dots with their 95% interval and the paper's value; no block in older reports", () => {
+    const { unmount } = render(
+      <LiveRun
+        {...props}
+        connection="closed"
+        log={logOf(studyEvents)}
+        report={{ ...finalReport, runs: { values: [78.5, 79.5, 80.5], mean: 79.5, halfWidth: 4.968922 } }}
+      />,
+    );
+    expect(screen.getAllByTestId("run-dot")).toHaveLength(3);
+    expect(screen.getByTestId("run-interval")).toBeTruthy();
+    expect(screen.getByTestId("run-paper")).toBeTruthy();
+    expect(screen.getByTestId("run-spread-text").textContent).toBe(
+      "78.5%, 79.5%, 80.5% · mean 79.5% · 95% prediction interval ±4.9689 · dashed line: the paper's 81.66%",
+    );
+    unmount();
+    render(<LiveRun {...props} connection="closed" log={logOf(studyEvents)} report={finalReport} />);
+    expect(screen.queryByTestId("run-spread")).toBeNull();
+    expect(screen.queryByTestId("cost-time")).toBeNull();
+  });
+
   it("shows reconnecting, cancellation requests, and a cancelled study's cleanup", () => {
     const onCancel = vi.fn();
     const running = until(byType("lab_output", (event) => event.publicPayload.labId === labOne));

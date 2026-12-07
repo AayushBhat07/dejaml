@@ -68,8 +68,9 @@ describe("sealed target commitment", () => {
     }
   });
 
-  it("compares deterministically, in code, with the revealed value", () => {
-    const { target } = sealTarget(sealInput);
+  it("compares deterministically, in code, with the revealed value (schema 1)", () => {
+    const { target } = sealTarget(sealInput, undefined, 1);
+    expect(target.schemaVersion).toBe(1);
     expect(compareRevealed(target, 0.33)).toEqual({
       observed: 0.33,
       reported: SENTINEL,
@@ -79,6 +80,25 @@ describe("sealed target commitment", () => {
       rule: "absolute_difference_within_tolerance",
     });
     expect(compareRevealed(target, 0.4).withinTolerance).toBe(false);
+    expect(() => compareRevealed(target, [0.33, 0.34])).toThrow(BlindingIntegrityError);
+  });
+
+  it("seals schema 2 by default and compares repeated runs with the tolerance or the prediction interval", () => {
+    const sealed = sealTarget(sealInput);
+    expect(sealed.target).toMatchObject({ schemaVersion: 2, comparisonRule: "within_tolerance_or_prediction_interval" });
+    expect(revealTarget(sealed)).toEqual(sealed.target);
+    // Identical runs: exactly the schema 1 result for that value.
+    const same = compareRevealed(sealed.target, [0.33, 0.33, 0.33]);
+    expect(same).toMatchObject({ observed: 0.33, absoluteDelta: 0.015840735, withinTolerance: true, intervalHalfWidth: 0, bound: 0.02 });
+    // Noisy runs whose mean is outside the tolerance but inside the interval.
+    const noisy = compareRevealed(sealed.target, [0.26, 0.27, 0.28]);
+    expect(noisy.observed).toBeCloseTo(0.27, 12);
+    expect(noisy.absoluteDelta).toBeGreaterThan(0.02);
+    expect(noisy.intervalHalfWidth).toBeCloseTo(4.303 * 0.01 * Math.sqrt(1 + 1 / 3), 6);
+    expect(noisy.withinTolerance).toBe(true);
+    expect(noisy.observedValues).toEqual([0.26, 0.27, 0.28]);
+    // A tight spread does not widen the tolerance.
+    expect(compareRevealed(sealed.target, [0.29, 0.29, 0.2901]).withinTolerance).toBe(false);
   });
 });
 
@@ -127,6 +147,25 @@ describe("observation lock", () => {
     const mutated = structuredClone(observation);
     mutated.engineers[0]!.observedValue = 0.81;
     expect(lockObservation(mutated).commitment).not.toBe(lockObservation(observation).commitment);
+  });
+
+  it("commits to every repeat run: changing any repeat value changes the commitment", () => {
+    const withRepeats = structuredClone(observation);
+    withRepeats.engineers[0]!.repeats = [1, 2].map((index) => ({
+      index,
+      seed: index,
+      receiptId: `rcpt_${index}`,
+      exitCode: 0,
+      timedOut: false,
+      stdoutSha256: "s".repeat(64),
+      observedValue: 0.8 + index / 100,
+      problem: null,
+    }));
+    const base = lockObservation(withRepeats).commitment;
+    expect(base).not.toBe(lockObservation(observation).commitment);
+    const changed = structuredClone(withRepeats);
+    changed.engineers[0]!.repeats![1]!.observedValue = 0.83;
+    expect(lockObservation(changed).commitment).not.toBe(base);
   });
 
   it("refuses a metric value that cannot be right for its unit", () => {
@@ -220,5 +259,23 @@ describe("execution view", () => {
     const text = JSON.stringify(view);
     expect(text).not.toMatch(/reportedValue|tolerance|paperReference|excerpt|Table 2|0\.314/u);
     expect(view.metric).toEqual({ name: "test accuracy", unit: "fraction", direction: "higher_is_better" });
+  });
+});
+
+describe("schema 1 reports recorded before repeat runs", () => {
+  it("still verify: the revealed target recomputes its commitment and the same comparison", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const path = new URL(
+      "../../../../acceptance/blinding/results/07-rstsf-gcm/reports/run_e31784f5-d912-4232-970c-9e27784b03a1.json",
+      import.meta.url,
+    );
+    const report = JSON.parse(await readFile(path, "utf8")) as {
+      study: { blinding: { commitment: string; reveal: { canonical: string }; comparison: Record<string, unknown> } };
+    };
+    const { blinding } = report.study;
+    const target = revealTarget({ canonical: blinding.reveal.canonical, commitment: blinding.commitment });
+    expect(target).toMatchObject({ schemaVersion: 1, comparisonRule: "absolute_difference_within_tolerance" });
+    const { blindVerdicts: _verdicts, ...stored } = blinding.comparison;
+    expect(compareRevealed(target, stored.observed as number)).toEqual(stored);
   });
 });

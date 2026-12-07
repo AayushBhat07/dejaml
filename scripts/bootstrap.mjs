@@ -5,10 +5,13 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parseEnvLocal, readEnvLocal, updateEnvLocal } from "./env-local.mjs";
+import { writeStamp } from "./setup-state.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const image = "dejaml/python-cpu:0.1.0";
 const minimumNodeMajor = 24;
+// --quick (used by `npm run setup`) builds without the full type-check, lint and test run.
+const quick = process.argv.includes("--quick");
 
 function heading(message) {
   process.stdout.write(`\n==> ${message}\n`);
@@ -77,8 +80,13 @@ try {
   heading("Installing locked JavaScript dependencies");
   await run("npm", ["ci"]);
 
-  heading("Building, type-checking, and testing the repository");
-  await run("npm", ["run", "check"]);
+  if (quick) {
+    heading("Building the repository (--quick: run `npm run check` for the full checks)");
+    await run("npm", ["run", "build"]);
+  } else {
+    heading("Building, type-checking, and testing the repository");
+    await run("npm", ["run", "check"]);
+  }
 
   heading("Fetching and verifying the curated public dataset");
   await run("python3", ["cases/urban-land-cover/fetch_data.py"]);
@@ -106,6 +114,8 @@ try {
   const resultPath = join(root, "cases/urban-land-cover/artifacts/result.json");
   const result = JSON.parse(await readFile(resultPath, "utf8"));
   const resultInfo = await stat(resultPath);
+  // Lets `npm run setup` skip this whole bootstrap until the checkout or its outputs change.
+  await writeStamp(root, imageId, quick ? "quick" : "full");
 
   heading("Bootstrap complete");
   process.stdout.write(`Verified result: ${result.metrics.accuracyPercent}%\n`);
@@ -118,6 +128,7 @@ try {
       "\n\n",
   );
   process.stdout.write("Explore the labelled replay UI:\n  npm run demo:replay\n\n");
+  process.stdout.write("Or let `npm run setup` ask for a provider and start everything.\n\n");
   process.stdout.write(
     "Put DEJAML_ANTHROPIC_API_KEY, DEJAML_OPENAI_API_KEY (with DEJAML_OPENAI_MODELS) or DEJAML_CHEAPER_INFERENCE_API_KEY (a trusted third-party gateway, not the official Anthropic API; zero-data-retention disabled) in the server environment or .env.local (bootstrap keeps them), then run npm run start:local. Keys are never entered in the page or printed.\n",
   );

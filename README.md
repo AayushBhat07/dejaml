@@ -195,22 +195,48 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design.
 
 ## Quick start
 
-On macOS or Linux, install **Node.js 24+**, **Python 3** and a running
-**Docker** engine, then run:
+On macOS or Linux, install **Node.js 24+**, **Python 3** and **Docker** (and
+start it), then run:
 
 ```bash
 git clone https://github.com/AayushBhat07/dejaml.git
 cd dejaml
+npm run setup
+```
+
+`npm run setup` checks every prerequisite at once and prints each problem with
+its fix, asks which model provider to use (Anthropic, OpenAI, Cheaper Inference,
+a local OpenAI-compatible server such as llama.cpp or Ollama, or none), reads the
+key without echoing it into a git-ignored `.env.local` (mode 0600), runs the
+bootstrap below, then starts the app at <http://127.0.0.1:8787> and opens it in
+your browser. Choosing no provider opens the labelled replay instead. Rerunning
+it skips work that is already done. The first run takes a while because it
+builds the lab image and runs the real experiment once.
+
+- `npm run doctor` runs only the checks. Its output never contains a key, so it
+  can be pasted into a bug report.
+- Non-interactive (CI): `npm run setup -- --yes --provider=anthropic` with
+  `DEJAML_ANTHROPIC_API_KEY` in the environment (likewise `openai`,
+  `cheaper-inference`, `local` or `skip`; `DEJAML_SETUP_PROVIDER` works too).
+  `--no-start` stops after setting up and `--no-open` skips the browser.
+- `--full` runs the full `npm run check` (build, type-check, lint, tests) inside
+  the bootstrap; contributors should use it or `npm run bootstrap`.
+- Windows is not supported yet; use WSL 2.
+
+### Manual setup
+
+```bash
 npm run bootstrap
 ```
 
 The bootstrap is idempotent and needs no model account. It installs the locked
-dependencies; builds, type-checks and tests the repository; downloads and
-checksum-verifies the public UCI dataset; builds the pinned Python CPU image for
-your Docker platform; runs the real Urban Land Cover experiment offline in a
-non-root disposable lab; verifies the expected `79.88%` result and cleanup
-receipt; downloads the example paper to `artifacts/demo/paper.pdf`; writes a
-non-secret `.env.local`; and builds the web app.
+dependencies; builds, type-checks and tests the repository (`--quick` only
+builds); downloads and checksum-verifies the public UCI dataset; builds the
+pinned Python CPU image for your Docker platform; runs the real Urban Land Cover
+experiment offline in a non-root disposable lab; verifies the expected `79.88%`
+result and cleanup receipt; downloads the example paper to
+`artifacts/demo/paper.pdf`; writes a non-secret `.env.local`; and builds the web
+app.
 
 If it stops, fix the first reported prerequisite and rerun the same command. See
 [Restoration and troubleshooting](docs/runbooks/RESTORE.md) for individual

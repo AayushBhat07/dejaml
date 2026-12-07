@@ -9,6 +9,16 @@ in [docs/phases/](docs/phases/).
 
 ### Added
 
+- `npm run setup`: one command from a fresh clone to the app in the browser
+  (prerequisite doctor, hidden-key provider step, quick bootstrap skipped when
+  nothing changed, start), and `npm run doctor` on its own (#30).
+- Cost and time of each study: the report's `usage` keeps the priced cost and
+  names unpriced agents, a new `timing` block, a "Cost and time" block on the
+  result page, and `npm run report:costs -w @dejaml/api` for totals (#16).
+- Repeat runs of the approved command with a 95% prediction interval: code
+  reruns the command (`DEJAML_REPEAT_RUNS`, default 2), locks every value, and
+  schema 2 sealed targets compare the mean with the tolerance or the interval,
+  whichever is wider (#12). Schema 1 reports still verify.
 - Software paper for Science of Computer Programming (`paper/scp/`),
   contributing guide, code of conduct, citation file and this changelog.
 
