@@ -21,7 +21,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { DEFAULT_STUDY_RESOURCES } from "../pipeline.js";
 import { ScriptedRuntime, STAND_IN_IMAGE_ID } from "../stand-ins.js";
-import { valueForms } from "./blinding.js";
+import { type Observation, valueForms } from "./blinding.js";
 import { proveBlinding } from "./blinding-proof.js";
 import { fixedLabImagePort } from "./ports.js";
 import { DEFAULT_CONDITION, NO_TUNING_RULE, type StudyCondition } from "./condition.js";
@@ -367,6 +367,7 @@ async function study(
     rejectFirstReview?: boolean;
     shortenExcerptFirst?: boolean;
     tape?: RunTape;
+    repeatRuns?: number;
   },
 ) {
   const store = new RunStore();
@@ -407,6 +408,7 @@ async function study(
         commandTimeoutSeconds: 60,
         maxReplans: options.planRevision || options.rejectFirstReview ? 1 : 0,
         ...(options.planRevision ? { planRevision: true } : {}),
+        ...(options.repeatRuns !== undefined ? { repeatRuns: options.repeatRuns } : {}),
         trustedConstraints: [],
       },
       chatProvider: provider,
@@ -429,6 +431,48 @@ describe("blinded study: the sentinel value never reaches a blind agent, the bro
     expect(report.result).toMatchObject({ status: "partially_reproduced", observedValue: SENTINEL, paperValue: SENTINEL });
     expect(report.blinding.comparison).toMatchObject({ absoluteDelta: 0, withinTolerance: true });
     expect(proveBlinding({ store, runId, report }).filter((item) => !item.pass)).toEqual([]);
+  });
+
+  it("repeat runs: code reruns the approved command, locks every value, and compares the mean with the 95% interval", async () => {
+    // 28, 29, 30 %: the mean (0.29) is 0.024 from the paper's 0.314, outside the 0.02 tolerance but inside the interval.
+    const { store, runId, result } = await study("honest", { target: true, resultSequence: [28, 29, 30], repeatRuns: 2 });
+    const report = result.report;
+    const engineer = report.engineers[0]!;
+    expect(engineer.value).toBe(0.28);
+    expect(engineer.repeats?.map((repeat) => repeat.value)).toEqual([0.29, 0.3]);
+    expect(engineer.repeats?.every((repeat) => repeat.exitCode === 0 && repeat.receiptId)).toBe(true);
+    const locked = store.blinding.find(runId, "observation_locked", 1)!.record as { observation: Observation };
+    expect(locked.observation.engineers[0]!.observedValue).toBe(0.28);
+    expect(locked.observation.engineers[0]!.repeats?.map((repeat) => repeat.observedValue)).toEqual([0.29, 0.3]);
+    // The Reviewer gets the repeat receipts, never their values or the paper's.
+    const reviewer = store.ledger.listAgents(runId).find((agent) => agent.role === "independent_reviewer")!;
+    expect((reviewer.task as { inputs: { repeatRuns?: unknown[] } }).inputs.repeatRuns).toHaveLength(2);
+    expect(leaks(reviewer.task)).toEqual([]);
+    expect(report.result).toMatchObject({ status: "partially_reproduced", observedValues: [0.28, 0.29, 0.3] });
+    expect(report.result.observedMean).toBeCloseTo(0.29, 12);
+    expect(report.result.intervalHalfWidth).toBeCloseTo(4.303 * 0.01 * Math.sqrt(4 / 3), 6);
+    expect(report.result.reasons.join(" ")).toMatch(/95% prediction interval/u);
+    expect(report.blinding.comparison).toMatchObject({
+      rule: "within_tolerance_or_prediction_interval",
+      observedValues: [0.28, 0.29, 0.3],
+      withinTolerance: true,
+    });
+    // Cost and time (#16): stage times add up to about the wall time; the scripted model has no price, so every agent is named.
+    const stageTotal = Object.values(report.timing.stageMs).reduce((sum, ms) => sum + ms, 0);
+    expect(stageTotal).toBeLessThanOrEqual(report.timing.wallMs);
+    expect(report.timing.wallMs - stageTotal).toBeLessThan(5_000);
+    expect(Object.keys(report.timing.stageMs)).toEqual(expect.arrayContaining(["executing", "reviewing", "deciding"]));
+    expect(report.timing.officialRunMs).toBeLessThanOrEqual(report.timing.labMs);
+    expect(report.usage.unpricedAgents.length).toBe(report.agents.filter((agent) => Number(agent.usage.providerAttempts) > 0).length);
+    expect(report.usage.costUsd).toBeNull();
+    expect(proveBlinding({ store, runId, report }).filter((item) => !item.pass)).toEqual([]);
+  });
+
+  it("repeat runs: the same study without repeats compares one value with the fixed tolerance", async () => {
+    const { store, runId, result } = await study("honest", { target: true, resultSequence: [28, 29, 30] });
+    expect(result.report.engineers[0]!.repeats).toBeUndefined();
+    expect(result.report.result).toMatchObject({ status: "not_reproduced", observedValues: [0.28], intervalHalfWidth: 0 });
+    expect(proveBlinding({ store, runId, report: result.report }).filter((item) => !item.pass)).toEqual([]);
   });
 
   it("seals before any agent, locks the observation and the blind review, then reveals and compares in code", async () => {

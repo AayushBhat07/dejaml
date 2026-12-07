@@ -161,6 +161,12 @@ Gets an open-weight model through the blinded study without relaxing the plan re
 
 See `docs/phases/phase-06/subphase-06-08-open-weight-models.md`.
 
+### 6.10 Cost and time, and repeat runs with a 95% interval — `IN PROGRESS`
+
+Every study report now carries its cost (priced agents summed, unpriced ones named instead of the total turning null) and a `timing` block (wall, per stage, lab, official runs, preparation), the result page shows them, and `npm run report:costs -w @dejaml/api` totals stored studies (#16). After an engineer's measured run, code repeats the approved command (`DEJAML_REPEAT_RUNS`, default 2; with the plan's seed when the code has one), every value is locked before the reveal, and a schema 2 sealed target compares the runs' mean with the tolerance or the 95% prediction interval, whichever is wider; a spread over 5 tolerances is inconclusive (#12). Built and tested in the cloud with stand-in labs; the Docker proof with real repeats runs in CI and on the Mac.
+
+See `docs/phases/phase-06/subphase-06-10-cost-time-repeat-runs.md`.
+
 ## Change rule
 
 If a completed sub-phase is later reverted or materially changed:

@@ -146,6 +146,31 @@ describe("HttpRunClient streaming", () => {
   });
 });
 
+describe("summarizeReport: cost, time and runs", () => {
+  it("reads the study's usage, timing and runs, and leaves them null in older reports", () => {
+    const summary = summarizeReport({
+      study: {
+        usage: { inputTokens: 10, outputTokens: 5, costUsd: 0.1, unpricedAgents: ["engineer-1 (m)"], providerAttempts: 3 },
+        timing: { wallMs: 60_000, labMs: 5_000 },
+        result: { observedValues: [0.8, 0.82, 0.81], observedMean: 0.81, intervalHalfWidth: 0.05 },
+      },
+    });
+    expect(summary?.costTime).toEqual({
+      wallMs: 60_000,
+      labMs: 5_000,
+      costUsd: 0.1,
+      unpricedAgents: ["engineer-1 (m)"],
+      inputTokens: 10,
+      outputTokens: 5,
+      modelCalls: 3,
+    });
+    expect(summary?.runs).toEqual({ values: [0.8, 0.82, 0.81], mean: 0.81, halfWidth: 0.05 });
+    const older = summarizeReport({ study: { result: { observedValue: 0.8 } } });
+    expect(older?.costTime).toBeNull();
+    expect(older?.runs).toBeNull();
+  });
+});
+
 describe("summarizeReport", () => {
   const commitment = "a1".repeat(32);
   const blinding = (revealed: boolean) => ({
@@ -222,6 +247,8 @@ describe("summarizeReport", () => {
       checks: [{ name: "approved command", passed: true, explanation: "ran" }],
       hypotheses: [],
       reviews: [{ engineer: "engineer-1", verdict: "approve", equivalence: "partially_equivalent", summary: "ok", concerns: [] }],
+      costTime: null,
+      runs: null,
     });
     expect(JSON.stringify(summary)).not.toContain("never read");
     expect(summarizeReport(null)).toBeNull();

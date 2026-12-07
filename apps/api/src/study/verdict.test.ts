@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { canonicalJson, checkMetricPattern, planDigest, reconcile, reviewPolicy } from "./contract.js";
 import { convertUnit, matchAllBounded, parseMetric } from "./metric.js";
 import type { PaperClaim, Plan, Review } from "./roles.js";
-import { applySupervisor, decideStatus, type EngineerOutcome, runStatusFor, terminalStageFor } from "./verdict.js";
+import { applySupervisor, decideStatus, type EngineerOutcome, type RepeatRun, runStatusFor, terminalStageFor } from "./verdict.js";
 
 const SHA = "a".repeat(64);
 const COMMIT = "b".repeat(40);
@@ -383,6 +383,72 @@ describe("status from evidence", () => {
       status: "inconclusive",
       reasons: ["no claim"],
     });
+  });
+
+  const repeats = (...values: Array<number | null>): RepeatRun[] =>
+    values.map((value, index) => ({
+      index: index + 1,
+      seed: index + 1,
+      receiptId: `rcp_${index + 1}`,
+      exitCode: value === null ? 1 : 0,
+      timedOut: false,
+      durationMs: 1,
+      stdoutSha256: SHA,
+      value,
+      problem: value === null ? "exited with 1" : null,
+    }));
+  const interval = { ...base, revealed: { ...revealed, interval: true } };
+
+  it("repeat runs: identical values decide exactly as one run with the fixed tolerance", () => {
+    for (const value of [80.1, 70, 79.66]) {
+      const single = decideStatus({ ...base, contract, outcomes: [outcome(value)] });
+      const repeated = decideStatus({ ...interval, contract, outcomes: [outcome(value, { repeats: repeats(value, value) })] });
+      expect(repeated.status).toBe(single.status);
+      expect(repeated.absoluteDifference).toBe(single.absoluteDifference);
+      expect(repeated.reasons).toEqual(single.reasons);
+      expect(repeated.spread).toMatchObject({ n: 3, mean: value, std: 0, halfWidth: 0, values: [value, value, value] });
+    }
+  });
+
+  it("repeat runs: a noisy mean outside the tolerance but inside the 95% interval reproduces, with the interval in the reasons", () => {
+    const decision = decideStatus({ ...interval, contract, outcomes: [outcome(78.5, { repeats: repeats(79.5, 80.5) })] });
+    expect(decision.status).toBe("reproduced");
+    expect(decision.absoluteDifference).toBeCloseTo(2.16, 6);
+    expect(decision.spread?.halfWidth).toBeCloseTo(4.303 * Math.sqrt(1 + 1 / 3), 6);
+    expect(decision.reasons.join(" ")).toMatch(/the mean of 3 runs, 79\.5 .*95% prediction interval ±4\.96.*wider than the tolerance 2/u);
+    // Without repeats the same first value is outside the tolerance.
+    expect(decideStatus({ ...interval, contract, outcomes: [outcome(78.5)] }).status).toBe("not_reproduced");
+    // A deviation still caps it at partially reproduced.
+    expect(decideStatus({ ...interval, adapter: true, contract, outcomes: [outcome(78.5, { repeats: repeats(79.5, 80.5) })] }).status).toBe(
+      "partially_reproduced",
+    );
+  });
+
+  it("repeat runs: a tight spread far from the paper is not reproduced", () => {
+    const decision = decideStatus({ ...interval, contract, outcomes: [outcome(70.9, { repeats: repeats(71, 71.1) })] });
+    expect(decision.status).toBe("not_reproduced");
+    expect(decision.reasons.join(" ")).toMatch(/tolerance 2\)/u);
+  });
+
+  it("repeat runs: a spread wider than 5 tolerances is inconclusive", () => {
+    const decision = decideStatus({ ...interval, contract, outcomes: [outcome(60, { repeats: repeats(80, 100) })] });
+    expect(decision.status).toBe("inconclusive");
+    expect(decision.reasons.join(" ")).toMatch(/run-to-run spread is too large to confirm the claim/u);
+  });
+
+  it("repeat runs: a repeat that measured nothing is reported and left out", () => {
+    const decision = decideStatus({ ...interval, contract, outcomes: [outcome(80.1, { repeats: repeats(null, 80.1) })] });
+    expect(decision.status).toBe("reproduced");
+    expect(decision.spread?.values).toEqual([80.1, 80.1]);
+    expect(decision.reasons[0]).toMatch(/engineer-1: 1 of 2 repeat run\(s\) measured nothing \(exited with 1\)/u);
+  });
+
+  it("repeat runs: engineers agree within the widest interval any of them earned", () => {
+    const two = { ...interval, contract, engineersLaunched: 2 };
+    const noisy = [outcome(76, { label: "e1", repeats: repeats(78, 80) }), outcome(80, { label: "e2", repeats: repeats(82, 84) })];
+    expect(decideStatus({ ...two, outcomes: noisy }).consensus?.status).toBe("agreed");
+    // With the fixed rule the first values (76 and 80) disagree.
+    expect(decideStatus({ ...base, contract, engineersLaunched: 2, outcomes: noisy }).status).toBe("inconclusive");
   });
 
   it("lets the Supervisor only lower the status", () => {

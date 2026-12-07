@@ -1,6 +1,7 @@
 import type { ClaimContract, ResultStatus, RunStatus, TerminalStudyStage } from "@dejaml/contracts";
 import { type Consensus, findConsensus } from "@dejaml/research-runtime";
 
+import { acceptanceBound, type RunSpread, runSpread, SPREAD_CAP_TOLERANCES, spreadTooWide } from "./interval.js";
 import type { ParsedMetric } from "./metric.js";
 import type { Review, Submission } from "./roles.js";
 
@@ -21,6 +22,20 @@ export type OfficialRun = {
   stdoutSha256: string;
 };
 
+/** One repeat of the approved command, run by code after the engineer's measured run (#12). */
+export type RepeatRun = {
+  index: number;
+  seed: number | null;
+  receiptId: string;
+  exitCode: number | null;
+  timedOut: boolean;
+  durationMs: number;
+  stdoutSha256: string;
+  /** The parsed value in the paper's unit, or null when the repeat measured nothing. */
+  value: number | null;
+  problem: string | null;
+};
+
 export type EngineerOutcome = {
   engineerAgentId: string;
   label: string;
@@ -34,7 +49,17 @@ export type EngineerOutcome = {
   review: Review | null;
   reviewerAgentId: string | null;
   dependencyRequest: { requirements: string[]; reason: string } | null;
+  /** Repeats of the approved command (#12); absent when none were run. */
+  repeats?: RepeatRun[];
+  /** Why repeats were skipped (time budget), when they were. */
+  repeatsSkipped?: string;
 };
+
+/** Every measured value of one engineer: the official run first, then each measured repeat. */
+export function runValues(outcome: EngineerOutcome): number[] {
+  if (outcome.value === null) return [];
+  return [outcome.value, ...(outcome.repeats ?? []).flatMap((repeat) => (repeat.value === null ? [] : [repeat.value]))];
+}
 
 export type StatusDecision = {
   status: ResultStatus;
@@ -43,10 +68,16 @@ export type StatusDecision = {
   representative: EngineerOutcome | null;
   absoluteDifference: number | null;
   equivalence: "equivalent" | "minor_deviations" | null;
+  /** The representative engineer's runs and their spread (#12); null before a comparison. */
+  spread?: (RunSpread & { values: number[] }) | null;
 };
 
-/** The revealed, verified target: the only source of the paper's value and tolerance for the decision. */
-export type RevealedComparison = { reportedValue: number; tolerance: number };
+/**
+ * The revealed, verified target: the only source of the paper's value and tolerance for the decision.
+ * `interval` is true for a schema 2 target (#12): the representative engineer's runs are compared by their
+ * mean, within the tolerance or the 95% prediction interval, whichever is wider.
+ */
+export type RevealedComparison = { reportedValue: number; tolerance: number; interval?: boolean };
 
 export function rejection(outcome: EngineerOutcome): string | null {
   if (!outcome.official)
@@ -122,11 +153,22 @@ export function decideStatus(input: {
     return empty("inconclusive");
   }
   const { reportedValue, tolerance } = input.revealed;
+  const interval = input.revealed.interval === true;
+  // Schema 2: each engineer stands for the mean of its runs, and engineers agree within the widest bound any of them earned.
+  const spreads = new Map(approved.map((outcome) => [outcome.label, runSpread(interval ? runValues(outcome) : [outcome.value!])]));
+  const agreement = Math.max(tolerance, ...[...spreads.values()].map((spread) => spread.halfWidth));
+  for (const outcome of approved) {
+    const failedRepeats = (outcome.repeats ?? []).filter((repeat) => repeat.value === null);
+    if (interval && failedRepeats.length)
+      reasons.push(
+        `${outcome.label}: ${failedRepeats.length} of ${outcome.repeats!.length} repeat run(s) measured nothing (${failedRepeats.map((repeat) => repeat.problem ?? "not measured").join("; ")})`,
+      );
+  }
   const launched = Math.max(input.engineersLaunched, approved.length);
   const required = launched === 1 ? 1 : Math.floor(launched / 2) + 1;
   const consensus = findConsensus(
-    approved.map((outcome) => ({ agentName: outcome.label, value: outcome.value! })),
-    tolerance,
+    approved.map((outcome) => ({ agentName: outcome.label, value: spreads.get(outcome.label)!.mean })),
+    agreement,
     required,
   );
   if (consensus.status !== "agreed") {
@@ -135,22 +177,38 @@ export function decideStatus(input: {
         ? `independent engineers disagree (spread ${String(consensus.spread)} ${contract.metric.unit})`
         : `only ${approved.length} of ${launched} engineers produced an approved measurement; ${required} must agree`,
     );
-    return { status: "inconclusive", reasons, consensus, representative: null, absoluteDifference: null, equivalence: null };
+    return { status: "inconclusive", reasons, consensus, representative: null, absoluteDifference: null, equivalence: null, spread: null };
   }
   const representative = approved.find((outcome) => outcome.label === consensus.representative)!;
+  const spread = { ...spreads.get(representative.label)!, values: interval ? runValues(representative) : [representative.value!] };
   const group = approved.filter((outcome) => consensus.agreeing.includes(outcome.label));
   const deviations =
     input.adapter ||
     contract.environment.compatibilityConstraints.length > 0 ||
     group.some((outcome) => outcome.review?.equivalence !== "equivalent" || (outcome.submission?.deviations.length ?? 0) > 0);
   const equivalence = deviations ? "minor_deviations" : "equivalent";
-  const absoluteDifference = round(Math.abs(representative.value! - reportedValue));
-  if (absoluteDifference > tolerance + 1e-9) {
+  const measuredValue = interval ? spread.mean : representative.value!;
+  const absoluteDifference = round(Math.abs(measuredValue - reportedValue));
+  const bound = interval ? acceptanceBound(tolerance, spread) : tolerance;
+  const described =
+    interval && spread.std > 0
+      ? `the mean of ${spread.n} runs, ${measuredValue} (runs ${spread.values.join(", ")}; 95% prediction interval ±${spread.halfWidth})`
+      : `the measured value ${measuredValue}`;
+  if (interval && spreadTooWide(tolerance, spread)) {
     reasons.push(
-      `the measured value ${representative.value} differs from the paper's ${reportedValue} by ${absoluteDifference} ${contract.metric.unit} (tolerance ${tolerance})`,
+      `the method's run-to-run spread is too large to confirm the claim: ${described} is wider than ${SPREAD_CAP_TOLERANCES} × the tolerance ${tolerance}`,
     );
-    return { status: "not_reproduced", reasons, consensus, representative, absoluteDifference, equivalence };
+    return { status: "inconclusive", reasons, consensus, representative, absoluteDifference, equivalence, spread };
   }
+  const usedInterval = interval && spread.halfWidth > tolerance;
+  const boundText = usedInterval
+    ? `prediction interval ±${spread.halfWidth}, wider than the tolerance ${tolerance}`
+    : `tolerance ${tolerance}`;
+  if (absoluteDifference > bound + 1e-9) {
+    reasons.push(`${described} differs from the paper's ${reportedValue} by ${absoluteDifference} ${contract.metric.unit} (${boundText})`);
+    return { status: "not_reproduced", reasons, consensus, representative, absoluteDifference, equivalence, spread };
+  }
+  if (usedInterval) reasons.push(`${described} is within ${absoluteDifference} of the paper's ${reportedValue} (${boundText})`);
   if (deviations) {
     const why = [
       input.adapter ? "an adapter wraps the official code" : null,
@@ -160,13 +218,13 @@ export function decideStatus(input: {
         ? "the blind Reviewer judged it partially equivalent"
         : null,
     ].filter(Boolean);
-    reasons.push(`the value matches within tolerance, with deviations: ${why.join("; ")}`);
-    return { status: "partially_reproduced", reasons, consensus, representative, absoluteDifference, equivalence };
+    reasons.push(`the value matches within ${usedInterval ? "the prediction interval" : "tolerance"}, with deviations: ${why.join("; ")}`);
+    return { status: "partially_reproduced", reasons, consensus, representative, absoluteDifference, equivalence, spread };
   }
   reasons.push(
-    "the approved official command reproduced the paper's value within tolerance, reviewed blind as methodologically equivalent",
+    `the approved official command reproduced the paper's value within ${usedInterval ? "the prediction interval" : "tolerance"}, reviewed blind as methodologically equivalent`,
   );
-  return { status: "reproduced", reasons, consensus, representative, absoluteDifference, equivalence };
+  return { status: "reproduced", reasons, consensus, representative, absoluteDifference, equivalence, spread };
 }
 
 function round(value: number): number {

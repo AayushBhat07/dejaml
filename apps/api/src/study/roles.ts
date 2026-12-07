@@ -71,6 +71,23 @@ export const ReviewedAdapterRefSchema = z.object({
     .describe("The id of the reviewed adapter you were given."),
 });
 
+/** Where the official command takes its seed, so code can give each repeat run its own (#12). */
+export const SeedSchema = z.union([
+  z.strictObject({
+    argName: z
+      .string()
+      .regex(/^--?[A-Za-z][A-Za-z0-9_-]{0,63}$/u)
+      .describe("The existing flag, such as --seed."),
+  }),
+  z.strictObject({
+    env: z
+      .string()
+      .regex(/^[A-Z][A-Z0-9_]{0,63}$/u)
+      .describe("The existing environment variable, such as SEED."),
+  }),
+]);
+export type PlanSeed = z.infer<typeof SeedSchema>;
+
 export const PlanSchema = z.object({
   status: z.enum(["ready", "blocked", "inconclusive"]),
   summary: z.string().min(1).max(2_000),
@@ -119,6 +136,11 @@ export const PlanSchema = z.object({
   stopConditions: z.array(z.string().min(1).max(300)).min(1).max(10),
   adapter: z.union([AdapterSchema, ReviewedAdapterRefSchema]).nullable(),
   risks: z.array(z.string().max(500)).max(10),
+  seed: SeedSchema.nullable()
+    .default(null)
+    .describe(
+      "How the official script takes a random seed, if it already has one: a command-line flag or an environment variable. Null when the repository exposes no seed; never add one.",
+    ),
 });
 
 export const DeviationSchema = z.object({ what: z.string().min(1).max(500), why: z.string().min(1).max(500) });
@@ -182,7 +204,7 @@ export type Adapter = z.infer<typeof AdapterSchema>;
 /** The Planner's output, which may reference a reviewed adapter by id. */
 export type ProposedPlan = z.infer<typeof PlanSchema>;
 /** A plan after code resolved any reviewed adapter reference: the adapter is always the full text. */
-export type Plan = Omit<ProposedPlan, "adapter"> & { adapter: Adapter | null };
+export type Plan = Omit<ProposedPlan, "adapter" | "seed"> & { adapter: Adapter | null; seed?: PlanSeed | null };
 export type Submission = z.infer<typeof SubmissionSchema>;
 export type Diagnosis = z.infer<typeof DiagnosisSchema>;
 export type BlindReview = z.infer<typeof ReviewSchema>;
@@ -282,6 +304,7 @@ export const INSTRUCTIONS: Record<AgentRole, string> = {
     "The command runs `python <entrypoint> [args]` from `repo` (read-only) or `work/repo` (a writable copy made before the run). Choose the Python version the code supports (3.10 or 3.11 for older code). Requirements come from the repository's dependency files unchanged; a pin may be relaxed or added only by choosing an entry from trustedCompatibilityConstraints (copied exactly into compatibilityConstraints); anything else is refused by policy.",
     "Use dependency_check to see whether binary wheels exist for your requirements on the lab platform; nothing is built from source, and GPU packages (CUDA, ROCm) are refused.",
     "Data: prefer files in the repository. A download is allowed only from an administrator-allowed host and needs its SHA-256; otherwise set status blocked. When reviewedTarget lists labDataFiles, pass those exact paths: an extracted archive sits under data/extracted/, not data/.",
+    "seed: when the official script already takes a random seed (a flag such as --seed, or an environment variable), name it so the approved command can be repeated with other seeds; otherwise null. Never add a seed the code does not have.",
     "metricParser must read the number the official code prints (stdout pattern with one capture group) or writes (a JSON file under artifacts/). An adapter is a small wrapper that only calls the official code and captures its metric; it must list every difference. Never plan a rewritten approximation, a changed dataset, a subset, altered filtering, or a replacement metric.",
     BLIND_PLANNING,
   ].join("\n"),

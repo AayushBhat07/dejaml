@@ -464,7 +464,7 @@ if (!study) {
     }${earlyLeaks.length ? `; leaked in ${earlyLeaks.map((event) => event.type).join(", ")}` : ""}`,
   );
   const comparison = blinding?.comparison ?? null;
-  const recomputed = revealed && comparison ? compareRevealed(revealed, comparison.observed) : null;
+  const recomputed = revealed && comparison ? compareRevealed(revealed, comparison.observedValues ?? comparison.observed) : null;
   check(
     "comparison recomputed here: absolute delta within the revealed tolerance",
     recomputed !== null &&

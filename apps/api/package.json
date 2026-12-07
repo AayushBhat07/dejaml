@@ -21,6 +21,7 @@
     "verify:stack": "node scripts/verify-stack.mjs",
     "verify:failures": "node scripts/verify-failures.mjs",
     "rehearse": "node scripts/rehearse.mjs",
+    "report:costs": "node scripts/report-costs.mjs",
     "record-fixture": "node scripts/record-fixture.mjs"
   },
   "dependencies": {

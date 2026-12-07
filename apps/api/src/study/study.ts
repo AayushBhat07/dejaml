@@ -50,6 +50,7 @@ import {
   findValue,
   forwardableMapping,
   implausibleValue,
+  INTERVAL_RULE,
   lockObservation,
   type Observation,
   revealTarget,
@@ -90,6 +91,7 @@ import {
 } from "./condition.js";
 import { canonicalJson, checkExcerpt, reconcile, reviewPolicy, TOLERANCE } from "./contract.js";
 import { measureIntegrity, orchestratorActor, runInLab } from "./lab-tools.js";
+import { seededCommand } from "./interval.js";
 import { convertUnit, parseMetric } from "./metric.js";
 import {
   BLIND_EXECUTION,
@@ -134,9 +136,11 @@ import {
   decideStatus,
   type EngineerOutcome,
   type OfficialRun,
+  type RepeatRun,
   type RevealedComparison,
   type StatusDecision,
   runStatusFor,
+  runValues,
   terminalStageFor,
 } from "./verdict.js";
 
@@ -309,16 +313,29 @@ export type MultiAgentReport = {
     observedValue: number | null;
     absoluteDifference: number | null;
     tolerance: number | null;
+    /**
+     * The representative engineer's runs (#12): the official run, then each measured repeat. Published only
+     * after the observation is locked, like `observedValue`. With one run the interval is 0.
+     */
+    observedValues: number[];
+    observedMean: number | null;
+    observedStd: number | null;
+    intervalHalfWidth: number | null;
   };
   usage: {
     inputTokens: number;
     outputTokens: number;
     /** Input tokens served from the provider's prompt cache, apart from `inputTokens`. */
     cacheReadTokens: number;
+    /** The cost of every priced agent; null only when no agent's model has a price. */
     costUsd: number | null;
+    /** Agents whose model has no price (`label or role (model)`); their tokens are counted but not their cost. */
+    unpricedAgents: string[];
     providerAttempts: number;
     toolCalls: number;
   };
+  /** How long the study took (#16). */
+  timing: StudyTiming;
   cleanup: {
     labs: CleanupReceipt[];
     dependenciesRemoved: boolean;
@@ -331,6 +348,19 @@ export type MultiAgentReport = {
   };
   /** Replay only: how this run compared with the recorded one (sub-phase 6.9). */
   replay?: ReplayReport;
+};
+
+export type StudyTiming = {
+  /** From the run's creation to the final status. */
+  wallMs: number;
+  /** Each work stage's own time (start to end); a skipped stage is 0. A stage that ran more than once shows its last attempt. */
+  stageMs: Record<string, number>;
+  /** Every lab command's duration, summed: official runs, repeats, control reruns and exploration. */
+  labMs: number;
+  /** Official runs only (the engineers' runs, their repeats and any control rerun). */
+  officialRunMs: number;
+  /** Dependency and dataset preparation (the preparing stage). */
+  prepMs: number;
 };
 
 export type BlindingReport = {
@@ -714,6 +744,20 @@ export async function runMultiAgentStudy(
         rawValue: item.metric?.ok ? item.metric.value : null,
         observedValue: item.value,
         problem: item.metric && !item.metric.ok ? item.metric.reason : null,
+        ...(item.repeats
+          ? {
+              repeats: item.repeats.map((repeat) => ({
+                index: repeat.index,
+                seed: repeat.seed,
+                receiptId: repeat.receiptId,
+                exitCode: repeat.exitCode,
+                timedOut: repeat.timedOut,
+                stdoutSha256: repeat.stdoutSha256,
+                observedValue: repeat.value,
+                problem: repeat.problem,
+              })),
+            }
+          : {}),
       })),
     };
   }
@@ -1585,6 +1629,17 @@ export async function runMultiAgentStudy(
                 : null,
               datasets: prepOut?.datasets ?? [],
               officialReceiptId: engineer.official?.receiptId ?? null,
+              // Repeats of the same approved command by code alone (#12): their receipts, not their values.
+              ...(engineer.repeats
+                ? {
+                    repeatRuns: engineer.repeats.map((repeat) => ({
+                      receiptId: repeat.receiptId,
+                      seed: repeat.seed,
+                      exitCode: repeat.exitCode,
+                      timedOut: repeat.timedOut,
+                    })),
+                  }
+                : {}),
               // The Reviewer verifies metric provenance through the locked receipt,
               // logs, and exported artifact. Do not duplicate the numeric observation
               // in its initial user message: an honest measurement can equal the
@@ -1759,6 +1814,9 @@ export async function runMultiAgentStudy(
     let outcome: AgentOutcome<Submission> | null = null;
     let beforeReplay = null as Awaited<ReturnType<typeof measureOfficial>> | null;
     let replay = null as ControlRerun | null;
+    let beforeRepeats = null as Awaited<ReturnType<typeof measureOfficial>> | null;
+    let repeats: RepeatRun[] | undefined;
+    let repeatsSkipped: string | null = null;
     try {
       await setUpLab(lab, contract, adapter);
       const engineer = await launch("lab_engineer", {
@@ -1843,12 +1901,33 @@ export async function runMultiAgentStudy(
           { engineer: label, ...replay },
         );
       }
+      // Locked lab: code alone repeats the approved command after a measured run, to measure its run-to-run spread (#12).
+      const first = lab.official;
+      if (!isOpenLab(condition.labMode) && first && first.exitCode === 0 && !first.timedOut && !study.signal.aborted) {
+        const planned = Math.min(4, Math.max(0, Math.floor(config.repeatRuns ?? 0)));
+        const budgetMs = (config.repeatMaxShare ?? 0.5) * config.resources.timeoutSeconds * 1000;
+        if (planned > 0 && first.durationMs * planned > budgetMs) {
+          repeatsSkipped = `the first run took ${Math.round(first.durationMs / 1000)} s, so ${planned} repeats would use more than ${Math.round((config.repeatMaxShare ?? 0.5) * 100)}% of the lab time limit`;
+          event("repeat_runs_skipped", "warning", `Repeat runs skipped for ${label}: ${repeatsSkipped}`, {
+            engineer: label,
+            reason: repeatsSkipped,
+          });
+        } else if (planned > 0) {
+          const measuredFirst = await measureOfficial(first, contract, await snapshotArtifacts(lab, first));
+          if (measuredFirst.value !== null) {
+            beforeRepeats = measuredFirst;
+            repeats = await runRepeats(lab, label, first, contract, planned);
+            // The engineer's run stays the official one; its outputs were put back after the repeats.
+            lab.official = first;
+          }
+        }
+      }
     } finally {
       await finishLab(agentId, `${label} finished`);
     }
     const submission = outcome?.status === "completed" ? (outcome.result ?? null) : null;
     const exported = ctx.exports.get(agentId) ?? [];
-    const { official, metric, value } = beforeReplay ?? (await measureOfficial(lab.official, contract, exported));
+    const { official, metric, value } = beforeReplay ?? beforeRepeats ?? (await measureOfficial(lab.official, contract, exported));
     if (lab.official && metric) {
       board.post({
         kind: "metric",
@@ -1914,7 +1993,90 @@ export async function runMultiAgentStudy(
       officialStdoutTail: lab.official?.stdoutTail.slice(-8_000) ?? "",
       edits: lab.edits,
       replay,
+      ...(repeats ? { repeats } : {}),
+      ...(repeatsSkipped ? { repeatsSkipped } : {}),
     };
+  }
+
+  /** Copies a lab directory onto another (optionally emptying the target first), as the orchestrator. */
+  async function copyInLab(lab: EngineerLab, from: string, to: string, clear: boolean): Promise<void> {
+    await runInLab(
+      ctx,
+      lab,
+      orchestratorActor(),
+      [
+        "python",
+        "-I",
+        "-S",
+        "-c",
+        "import os, shutil, sys\nsrc, dst, clear = sys.argv[1], sys.argv[2], sys.argv[3] == '1'\nos.makedirs(dst, exist_ok=True)\nif clear:\n    for name in os.listdir(dst):\n        path = os.path.join(dst, name)\n        shutil.rmtree(path) if os.path.isdir(path) and not os.path.islink(path) else os.remove(path)\nif src != '-' and os.path.isdir(src):\n    shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True)",
+        from,
+        to,
+        clear ? "1" : "0",
+      ],
+      LAB_LAYOUT.workdir,
+      {},
+      300,
+    );
+  }
+
+  /**
+   * Runs the approved command `count` more times in the same lab, by code alone. Each repeat starts from an
+   * empty artifacts directory and gets its own receipt and parsed metric; with a plan seed, repeat i passes
+   * its own seed. The engineer's outputs are put back afterwards.
+   */
+  async function runRepeats(
+    lab: EngineerLab,
+    label: string,
+    first: CommandRecord,
+    contract: ClaimContract,
+    count: number,
+  ): Promise<RepeatRun[]> {
+    const seed = planOut?.plan?.seed ?? null;
+    const saved = `${LAB_LAYOUT.workdir}/${LAB_LAYOUT.scratchDir}/.dejaml-before-repeats`;
+    const artifactsDir = `${LAB_LAYOUT.workdir}/${LAB_LAYOUT.artifactsDir}`;
+    const timeout = Math.min(config.commandTimeoutSeconds, Math.max(120, contract.expectedRuntimeSeconds * 4));
+    const results: RepeatRun[] = [];
+    await copyInLab(lab, artifactsDir, saved, true);
+    try {
+      for (let index = 1; index <= count && !study.signal.aborted; index += 1) {
+        const seeded = seededCommand(first.argv, seed, index);
+        await copyInLab(lab, "-", artifactsDir, true);
+        const run = await runInLab(ctx, lab, orchestratorActor(), seeded.argv, first.cwd, seeded.env, timeout, { official: true });
+        const measured = await measureOfficial(run, contract, await snapshotArtifacts(lab, run));
+        results.push({
+          index,
+          seed: seeded.seed,
+          receiptId: run.receiptId,
+          exitCode: run.exitCode,
+          timedOut: run.timedOut,
+          durationMs: run.durationMs,
+          stdoutSha256: run.stdoutSha256,
+          value: measured.value,
+          problem:
+            measured.value !== null
+              ? null
+              : run.timedOut
+                ? "timed out"
+                : run.exitCode !== 0
+                  ? `exited with ${String(run.exitCode)}`
+                  : measured.metric && !measured.metric.ok
+                    ? measured.metric.reason
+                    : "not measured",
+        });
+      }
+    } finally {
+      await copyInLab(lab, saved, artifactsDir, true);
+    }
+    const measuredCount = results.filter((item) => item.value !== null).length;
+    // The values themselves are published with the observation lock.
+    event(
+      "repeat_runs",
+      measuredCount === results.length ? "completed" : "warning",
+      `Code alone repeated ${label}'s approved command ${results.length} time(s): ${measuredCount} measured${seed ? ", each with its own seed" : ""}`,
+      { engineer: label, runs: results.map(({ value: _value, ...rest }) => rest) },
+    );
+    return results;
   }
 
   /** The artifacts a run wrote, read while the lab is still open (for a measurement taken before the lab closes). */
@@ -2285,7 +2447,9 @@ export async function runMultiAgentStudy(
     if (!revealed || blinding.find(runId, "deterministic_comparison")) return;
     const representative = computed.representative;
     const comparison =
-      representative?.value !== null && representative?.value !== undefined ? compareRevealed(revealed, representative.value) : null;
+      representative?.value !== null && representative?.value !== undefined
+        ? compareRevealed(revealed, revealed.comparisonRule === INTERVAL_RULE ? runValues(representative) : representative.value)
+        : null;
     const record = {
       comparison,
       computedStatus: computed.status,
@@ -2296,7 +2460,7 @@ export async function runMultiAgentStudy(
       "deterministic_comparison",
       "completed",
       comparison
-        ? `Code compared the locked observation with the revealed target: |${comparison.observed} − ${comparison.reported}| = ${comparison.absoluteDelta} (tolerance ${comparison.tolerance})`
+        ? `Code compared the locked observation with the revealed target: |${comparison.observed} − ${comparison.reported}| = ${comparison.absoluteDelta} (tolerance ${comparison.tolerance}${comparison.intervalHalfWidth ? `, 95% prediction interval ±${comparison.intervalHalfWidth} over ${comparison.observedValues?.length ?? 1} runs` : ""})`
         : "Code compared the evidence with the revealed target: no approved measurement to compare",
       record,
     );
@@ -2325,7 +2489,7 @@ export async function runMultiAgentStudy(
   function decide(isCancelled: boolean): StatusDecision {
     const engineers = execOut?.engineers ?? [];
     let comparisonTarget: RevealedComparison | null = revealed
-      ? { reportedValue: revealed.reportedValue, tolerance: revealed.tolerance }
+      ? { reportedValue: revealed.reportedValue, tolerance: revealed.tolerance, interval: revealed.comparisonRule === INTERVAL_RULE }
       : null;
     const extra: string[] = [];
     if (
@@ -2532,19 +2696,24 @@ export async function runMultiAgentStudy(
     // Before the reveal, the public report carries no paper value, tolerance, excerpt, or nonce.
     const open = mode === "audit" || revealed !== null;
     const agents = store.ledger.listAgents(runId);
-    const usage = agents.reduce(
-      (total, agent) => ({
-        inputTokens: total.inputTokens + agent.usage.inputTokens,
-        outputTokens: total.outputTokens + agent.usage.outputTokens,
-        cacheReadTokens: total.cacheReadTokens + (agent.usage.cacheReadTokens ?? 0),
-        costUsd: total.costUsd === null || agent.usage.costUsd === null ? null : total.costUsd + agent.usage.costUsd,
-        providerAttempts: total.providerAttempts + agent.usage.providerAttempts,
-        toolCalls: total.toolCalls + agent.usage.toolCalls,
-      }),
-      { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, costUsd: 0 as number | null, providerAttempts: 0, toolCalls: 0 },
+    const usage = studyUsage(
+      agents.map((agent) => ({
+        name: `${(agent.task as { label?: string | null }).label ?? agent.role} (${agent.model})`,
+        usage: agent.usage,
+      })),
     );
+    const timing = studyTiming({
+      createdAt: store.getRun(runId).createdAt,
+      endedAt: new Date().toISOString(),
+      stages: stages.stages(runId),
+      commands: board
+        .list()
+        .filter((entry) => entry.kind === "command_receipt")
+        .map((entry) => entry.payload as { durationMs?: unknown; official?: unknown }),
+    });
     const adapter = planOut?.plan?.adapter ?? null;
     const representative = decision!.representative;
+    const spread = decision!.spread ?? null;
     return {
       runtime: "native autonomous agent runtime",
       provider,
@@ -2639,15 +2808,81 @@ export async function runMultiAgentStudy(
           : null,
         reasons: decision!.reasons,
         paperValue: revealed ? revealed.reportedValue : open ? (ctx.contract?.reportedValue ?? null) : null,
-        observedValue: representative?.value ?? null,
+        // The mean of the representative engineer's runs (#12); with one run, that run's value.
+        observedValue: spread?.mean ?? representative?.value ?? null,
         absoluteDifference: revealed ? decision!.absoluteDifference : null,
         tolerance: revealed ? revealed.tolerance : open ? (ctx.contract?.tolerance ?? null) : null,
+        observedValues:
+          spread?.values ?? (representative?.value !== null && representative?.value !== undefined ? runValues(representative) : []),
+        observedMean: spread?.mean ?? null,
+        observedStd: spread?.std ?? null,
+        intervalHalfWidth: spread?.halfWidth ?? null,
       },
       usage,
+      timing,
       cleanup,
       ...(tape?.report() ? { replay: tape.report()! } : {}),
     };
   }
+}
+
+type AgentUsage = {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens?: number;
+  costUsd: number | null;
+  providerAttempts: number;
+  toolCalls: number;
+};
+
+/**
+ * Sums every agent's usage (#16). An agent whose model has no price adds its tokens but not a cost, and is
+ * named in `unpricedAgents`; the cost is null only when no agent that called a model was priced.
+ */
+export function studyUsage(agents: Array<{ name: string; usage: AgentUsage }>): MultiAgentReport["usage"] {
+  const total = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, providerAttempts: 0, toolCalls: 0 };
+  let cost = 0;
+  let priced = 0;
+  const unpricedAgents: string[] = [];
+  for (const { name, usage } of agents) {
+    total.inputTokens += usage.inputTokens;
+    total.outputTokens += usage.outputTokens;
+    total.cacheReadTokens += usage.cacheReadTokens ?? 0;
+    total.providerAttempts += usage.providerAttempts;
+    total.toolCalls += usage.toolCalls;
+    if (usage.costUsd === null) {
+      if (usage.providerAttempts > 0 || usage.inputTokens > 0 || usage.outputTokens > 0) unpricedAgents.push(name);
+    } else {
+      cost += usage.costUsd;
+      priced += 1;
+    }
+  }
+  const costUsd = priced === 0 && unpricedAgents.length > 0 ? null : Math.round(cost * 1e6) / 1e6;
+  return { ...total, costUsd, unpricedAgents };
+}
+
+/** The study's timing (#16), from the run's creation time, its stage records and the lab command receipts on the board. */
+export function studyTiming(input: {
+  createdAt: string;
+  endedAt: string;
+  stages: Array<{ stage: string; status: string; startedAt: string | null; endedAt: string | null }>;
+  commands: Array<{ durationMs?: unknown; official?: unknown }>;
+}): StudyTiming {
+  const ms = (from: string | null, to: string | null): number => {
+    if (!from || !to) return 0;
+    const value = Date.parse(to) - Date.parse(from);
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  };
+  const stageMs: Record<string, number> = {};
+  for (const stage of input.stages) stageMs[stage.stage] = stage.status === "skipped" ? 0 : ms(stage.startedAt, stage.endedAt);
+  let labMs = 0;
+  let officialRunMs = 0;
+  for (const command of input.commands) {
+    const duration = typeof command.durationMs === "number" && Number.isFinite(command.durationMs) ? Math.max(0, command.durationMs) : 0;
+    labMs += duration;
+    if (command.official === true) officialRunMs += duration;
+  }
+  return { wallMs: ms(input.createdAt, input.endedAt), stageMs, labMs, officialRunMs, prepMs: stageMs.preparing ?? 0 };
 }
 
 class StudyCancelled extends Error {
@@ -2659,7 +2894,7 @@ class StudyCancelled extends Error {
 
 /** The assessment; before the reveal it carries no paper value, tolerance, or excerpt. */
 function assessmentFor(decision: StatusDecision, contract: ClaimContract, revealed: SealedTarget | null): Assessment {
-  const observed = decision.representative?.value ?? null;
+  const observed = decision.spread?.mean ?? decision.representative?.value ?? null;
   const comparable =
     revealed !== null && observed !== null && ["reproduced", "partially_reproduced", "not_reproduced"].includes(decision.status);
   return {
