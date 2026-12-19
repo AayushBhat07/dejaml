@@ -1,7 +1,7 @@
 // Which provider routes a real-model acceptance run may use. Pure: no I/O.
 //
-// Trusted: the vendor's own API (provider id openai or anthropic, reported by
-// /api/health as `official`), or the fixed Cheaper Inference gateway, a
+// Trusted: the vendor's own API (provider id openai, anthropic or google,
+// reported by /api/health as `official`), or the fixed Cheaper Inference gateway, a
 // trusted third party in front of Claude that is NOT the official Anthropic
 // API. Everything else - the generic custom endpoint, localhost bridges, any
 // other host, plain http, or another model - is refused.
@@ -12,13 +12,21 @@ export const CHEAPER_INFERENCE = Object.freeze({
   model: "claude-sonnet-5.5",
 });
 
+export const GOOGLE = Object.freeze({ id: "google", endpointHost: "generativelanguage.googleapis.com" });
+
+const OFFICIAL_LABELS = Object.freeze({
+  openai: "direct OpenAI API",
+  anthropic: "direct Anthropic API",
+  google: "direct Google Gemini API",
+});
+
 export const NATIVE_RUNTIME = "native autonomous agent runtime";
 
 /**
  * @param {{ providerId: unknown, model: unknown, health: unknown }} input
  *   `health` is the provider's entry from /api/health `providers`, or null.
  * @returns {{ ok: boolean, label: string, reason: string }}
- *   `label` names the route for reports ("direct OpenAI API", "direct Anthropic API",
+ *   `label` names the route for reports ("direct OpenAI API", "direct Anthropic API", "direct Google Gemini API",
  *   "trusted third-party gateway (Cheaper Inference)", or "refused").
  */
 export function classifyAcceptanceRoute({ providerId, model, health }) {
@@ -27,14 +35,17 @@ export function classifyAcceptanceRoute({ providerId, model, health }) {
   const host = typeof route?.endpointHost === "string" ? route.endpointHost : "unknown endpoint";
   if (route === null || route.id !== providerId) return refuse(`no health entry for provider ${String(providerId)}`);
 
-  if (providerId === "openai" || providerId === "anthropic") {
+  if (providerId === "openai" || providerId === "anthropic" || providerId === GOOGLE.id) {
     if (route.official !== true || (route.route !== undefined && route.route !== "official")) {
       return refuse(`provider ${providerId} (${host}) is not the vendor's own API`);
     }
     if (route.https === false) return refuse(`provider ${providerId} (${host}) does not use https`);
+    if (providerId === GOOGLE.id && (route.endpointHost !== GOOGLE.endpointHost || route.https !== true)) {
+      return refuse(`Google Gemini must use https://${GOOGLE.endpointHost}, not ${host}`);
+    }
     return {
       ok: true,
-      label: providerId === "openai" ? "direct OpenAI API" : "direct Anthropic API",
+      label: OFFICIAL_LABELS[providerId],
       reason: `${providerId} via its official endpoint ${host}`,
     };
   }
@@ -57,7 +68,7 @@ export function classifyAcceptanceRoute({ providerId, model, health }) {
   }
 
   return refuse(
-    `provider ${String(providerId)} (${host}) is neither a direct OpenAI or Anthropic API nor the trusted Cheaper Inference gateway; acceptance refuses custom endpoints, local bridges, and stand-in models`,
+    `provider ${String(providerId)} (${host}) is neither a direct OpenAI, Anthropic or Google Gemini API nor the trusted Cheaper Inference gateway; acceptance refuses custom endpoints, local bridges, and stand-in models`,
   );
 }
 

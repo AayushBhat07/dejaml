@@ -38,7 +38,9 @@ denied receipt and returned to the model as an error.
 
 `providers/` holds real chat clients for Anthropic (Messages API) and OpenAI
 (Chat Completions), plus one administrator-configured OpenAI-compatible
-endpoint and Cheaper Inference (`cheaper_inference`). Cheaper Inference is a
+endpoint, Google Gemini (`google`, Google's own OpenAI-compatible endpoint,
+fixed in `registry.ts`; tool-call thought signatures are kept and sent back) and
+Cheaper Inference (`cheaper_inference`). Cheaper Inference is a
 trusted third-party OpenAI-compatible gateway in front of Claude, not the
 official Anthropic API: its endpoint (`https://api.cheaperinference.com/v1`)
 is fixed in `registry.ts`, `claude-sonnet-5.5` is its only permitted model, and

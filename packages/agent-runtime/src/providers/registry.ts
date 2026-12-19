@@ -36,6 +36,9 @@ export const PROVIDER_ENV = {
   /** Cheaper Inference: a trusted third-party gateway at a fixed endpoint (not configurable). */
   cheaperInferenceKey: "DEJAML_CHEAPER_INFERENCE_API_KEY",
   cheaperInferenceModels: "DEJAML_CHEAPER_INFERENCE_MODELS",
+  /** Google Gemini API (Google's own OpenAI-compatible endpoint, fixed in code). */
+  googleKey: "DEJAML_GOOGLE_API_KEY",
+  googleModels: "DEJAML_GOOGLE_MODELS",
   prices: PRICE_TABLE_ENV,
 } as const;
 
@@ -81,14 +84,32 @@ export const CHEAPER_INFERENCE_ENDPOINT_ENV: readonly string[] = Object.freeze([
   "DEJAML_CHEAPER_INFERENCE_ENDPOINT",
 ]);
 
+/**
+ * Google's Gemini API through Google's own OpenAI-compatible endpoint
+ * (https://ai.google.dev/api/compatibility). It is the vendor's official API,
+ * so its route is `official`. The endpoint is fixed here; setting one of the
+ * names in `GOOGLE_ENDPOINT_ENV` is a configuration error. Gemini 3 and later
+ * return a thought signature on tool calls that must be echoed back, which the
+ * OpenAI-compatible adapter does through `ToolCall.extraContent`.
+ */
+export const GOOGLE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai";
+export const GOOGLE_HOST = "generativelanguage.googleapis.com";
+export const GOOGLE_LABEL = "Google Gemini";
+export const DEFAULT_GOOGLE_MODELS: readonly string[] = Object.freeze(["gemini-4-hydrogen"]);
+export const GOOGLE_ENDPOINT_ENV: readonly string[] = Object.freeze([
+  "DEJAML_GOOGLE_BASE_URL",
+  "DEJAML_GOOGLE_URL",
+  "DEJAML_GOOGLE_ENDPOINT",
+]);
+
 export const DEFAULT_ANTHROPIC_MODELS: readonly string[] = ["claude-opus-5-5", "claude-sonnet-5-5"];
 export const MODEL_NAME_PATTERN = /^[A-Za-z0-9._:/-]{1,128}$/;
 
-export type ProviderId = "openai" | "anthropic" | "custom" | "cheaper_inference";
+export type ProviderId = "openai" | "anthropic" | "custom" | "cheaper_inference" | "google";
 
 /**
  * Where a provider's calls go: `official` is the vendor's own default API
- * (api.openai.com, api.anthropic.com); `trusted_gateway` is the fixed Cheaper
+ * (api.openai.com, api.anthropic.com, generativelanguage.googleapis.com); `trusted_gateway` is the fixed Cheaper
  * Inference endpoint, a third party in front of the model; `custom` is an
  * administrator-supplied endpoint (the generic custom provider or an
  * overridden OpenAI base URL).
@@ -97,12 +118,12 @@ export type ProviderRoute = "official" | "trusted_gateway" | "custom";
 
 export type ProviderConfig = {
   readonly id: ProviderId;
-  /** The wire adapter. Cheaper Inference is `openai_compatible` with `route: "trusted_gateway"`. */
+  /** The wire adapter. Cheaper Inference is `openai_compatible` with `route: "trusted_gateway"`; Google is `openai_compatible` with `route: "official"`. */
   readonly kind: "openai" | "anthropic" | "openai_compatible";
   readonly route: ProviderRoute;
   readonly label: string;
   readonly models: readonly string[];
-  /** Normalized endpoint; set for `custom`, an overridden `openai` and the fixed Cheaper Inference endpoint. Never public. */
+  /** Normalized endpoint; set for `custom`, an overridden `openai` and the fixed Cheaper Inference and Google endpoints. Never public. */
   readonly baseUrl?: string;
   /** Which addresses the endpoint may reach (`custom` only; `public` unless a development flag widened it). */
   readonly endpointAccess?: EndpointAccess;
@@ -297,7 +318,7 @@ export function loadProviderConfig(env: Env): LoadedProviderConfig {
     const uploader = read(env, REMOVED_PROVIDER_ENV.allowUploaderKeys);
     if (uploader !== undefined && uploader !== "0" && uploader !== "false") {
       problems.push(
-        `${REMOVED_PROVIDER_ENV.allowUploaderKeys} is no longer supported: provider keys come only from ${PROVIDER_ENV.openaiKey}, ${PROVIDER_ENV.anthropicKey}, ${PROVIDER_ENV.cheaperInferenceKey} and ${PROVIDER_ENV.customKey}`,
+        `${REMOVED_PROVIDER_ENV.allowUploaderKeys} is no longer supported: provider keys come only from ${PROVIDER_ENV.openaiKey}, ${PROVIDER_ENV.anthropicKey}, ${PROVIDER_ENV.cheaperInferenceKey}, ${PROVIDER_ENV.googleKey} and ${PROVIDER_ENV.customKey}`,
       );
     }
     const legacy = [REMOVED_PROVIDER_ENV.legacyModel, REMOVED_PROVIDER_ENV.legacyModelBaseUrl, REMOVED_PROVIDER_ENV.legacyModelKey].filter(
@@ -395,6 +416,33 @@ export function loadProviderConfig(env: Env): LoadedProviderConfig {
     );
   }
 
+  // Google Gemini (Google's own OpenAI-compatible endpoint, fixed in code; its key is required)
+  {
+    for (const name of GOOGLE_ENDPOINT_ENV) {
+      if (read(env, name) !== undefined) {
+        problems.push(`${name} is not supported: the ${GOOGLE_LABEL} endpoint is fixed at ${GOOGLE_BASE_URL}`);
+      }
+    }
+    const key = parseKey(env, PROVIDER_ENV.googleKey, problems);
+    const models = parseModels(env, PROVIDER_ENV.googleModels, problems) ?? [...DEFAULT_GOOGLE_MODELS];
+    const hasServerKey = key !== undefined;
+    add(
+      {
+        id: "google",
+        kind: "openai_compatible",
+        route: "official",
+        label: GOOGLE_LABEL,
+        models,
+        baseUrl: GOOGLE_BASE_URL,
+        endpointAccess: "public",
+        allowHttp: false,
+        hasServerKey,
+        available: models.length > 0 && hasServerKey,
+      },
+      key,
+    );
+  }
+
   // Custom (administrator-only OpenAI-compatible endpoint; its key is optional, e.g. a local server)
   {
     const rawBase = read(env, PROVIDER_ENV.customBaseUrl);
@@ -468,7 +516,7 @@ export type ProviderRouteInfo = {
   kind: ProviderConfig["kind"];
   /** The endpoint's host (and port, if any). */
   endpointHost: string | null;
-  /** The vendor's own default API (api.openai.com or api.anthropic.com). False for gateways and custom endpoints. */
+  /** The vendor's own default API (api.openai.com, api.anthropic.com or generativelanguage.googleapis.com). False for gateways and custom endpoints. */
   official: boolean;
   route: ProviderRoute;
   https: boolean;
@@ -484,7 +532,9 @@ export function providerRoute(config: ProviderConfig): ProviderRouteInfo {
   const raw =
     config.route === "trusted_gateway"
       ? CHEAPER_INFERENCE_BASE_URL
-      : (config.baseUrl ?? (config.kind === "openai_compatible" ? undefined : OFFICIAL_BASE_URLS[config.kind]));
+      : config.id === "google"
+        ? GOOGLE_BASE_URL
+        : (config.baseUrl ?? (config.kind === "openai_compatible" ? undefined : OFFICIAL_BASE_URLS[config.kind]));
   let endpointHost: string | null = null;
   let https = false;
   if (raw !== undefined) {
@@ -497,8 +547,8 @@ export function providerRoute(config: ProviderConfig): ProviderRouteInfo {
 
 export type CreateChatProviderOptions = {
   /**
-   * Test seam for `openai`/`anthropic` only. The custom endpoint and Cheaper
-   * Inference never take an injected fetch: it always uses the guarded fetch (see `netGuard`).
+   * Test seam for `openai`/`anthropic` only. The custom endpoint, Cheaper
+   * Inference and Google never take an injected fetch: it always uses the guarded fetch (see `netGuard`).
    */
   fetchImpl?: FetchLike;
   timeoutMs?: number;
@@ -529,7 +579,7 @@ export function createChatProvider(
     throw new ProviderSelectionError(`Model ${JSON.stringify(model.slice(0, 128))} is not allowed for provider ${provider.id}`);
   }
   const key = serverKeys.get(provider);
-  if (key === undefined && (provider.kind !== "openai_compatible" || provider.route === "trusted_gateway")) {
+  if (key === undefined && (provider.kind !== "openai_compatible" || provider.route !== "custom")) {
     throw new ProviderSelectionError(`Provider ${provider.id} has no server key`);
   }
 
@@ -568,6 +618,20 @@ export function createChatProvider(
           label: CHEAPER_INFERENCE_LABEL,
           access: "public",
           allowHttp: false,
+          ...(options.netGuard !== undefined ? { netGuard: options.netGuard } : {}),
+        });
+      }
+      if (provider.id === "google") {
+        // Google's own endpoint: fixed in this module, never from configuration or the caller.
+        return new OpenAICompatibleChatProvider({
+          ...common,
+          baseUrl: GOOGLE_BASE_URL,
+          apiKey: key as string,
+          id: provider.id,
+          label: GOOGLE_LABEL,
+          access: "public",
+          allowHttp: false,
+          maxTokensField: "max_tokens",
           ...(options.netGuard !== undefined ? { netGuard: options.netGuard } : {}),
         });
       }
