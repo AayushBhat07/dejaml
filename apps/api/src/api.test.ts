@@ -16,6 +16,7 @@ import type { StudyReport } from "./pipeline.js";
 import { loadProviderConfig } from "@dejaml/agent-runtime";
 
 import { DEFAULT_STUDY_RESOURCES } from "./pipeline.js";
+import type { RunnabilityChecker, RunnabilityReport } from "./runnability/check.js";
 import { createApiServer, recoverAfterRestart, type ApiServer } from "./server.js";
 import { type ClaimTarget, fixedLabImagePort, loadClaimTarget } from "./study/index.js";
 import { paperPdf, ScriptedModel, ScriptedRuntime, ScriptedStudyProvider, STAND_IN_IMAGE_ID, standInAcquire } from "./stand-ins.js";
@@ -51,6 +52,8 @@ async function startServer(
     adminToken?: string;
     /** Accepts the blinding study's research-condition fields. */
     researchConditions?: boolean;
+    /** The up-front runnability check. */
+    runnability?: RunnabilityChecker;
   } = {},
 ): Promise<void> {
   // A private project root holding the reviewed adapter and placeholder data files.
@@ -92,6 +95,7 @@ async function startServer(
     ...(options.reviewedTargets ? { reviewedTargets: options.reviewedTargets } : {}),
     ...(options.adminToken ? { adminToken: options.adminToken } : {}),
     ...(options.researchConditions ? { researchConditions: true } : {}),
+    ...(options.runnability ? { runnability: options.runnability } : {}),
     ...(options.autonomous
       ? {
           multiAgent: {
@@ -532,6 +536,56 @@ describe("Run API", () => {
     // A request can name a case, never carry one.
     expect((await upload(paper, "paper.pdf", { reviewedCaseId: "fixture-rf-accuracy", claimContract: "{}" })).status).toBe(400);
     expect(store.listActiveRuns()).toHaveLength(0);
+  });
+
+  it("serves the up-front runnability check and refuses an open study it says won't run, but never a reviewed case", async () => {
+    const paper = await paperPdf(false);
+    const seen: Array<{ repositoryUrl?: string }> = [];
+    const verdict = { current: "blocked" as RunnabilityReport["verdict"] };
+    const runnability: RunnabilityChecker = async (input) => {
+      seen.push(input.repositoryUrl ? { repositoryUrl: input.repositoryUrl } : {});
+      return {
+        schemaVersion: 1,
+        verdict: verdict.current,
+        summary: verdict.current === "blocked" ? "Won't run here: The repository has no Python code." : "Might run.",
+        paper: null,
+        repository: null,
+        findings: [],
+        signals: null,
+        checkedAt: new Date(0).toISOString(),
+        costUsd: 0,
+      };
+    };
+    await startServer({ autonomous: true, reviewedTargets: await fixtureTarget(paper), runnability });
+    const config = (await (await fetch(`${base}/api/config`)).json()) as { runnabilityCheck: boolean };
+    expect(config.runnabilityCheck).toBe(true);
+
+    const form = new FormData();
+    form.append("paper", new Blob([new Uint8Array(paper)]), "paper.pdf");
+    form.append("repositoryUrl", "https://github.com/example/r-only");
+    const checked = await fetch(`${base}/api/runnability`, { method: "POST", body: form });
+    expect(checked.status).toBe(200);
+    expect(((await checked.json()) as RunnabilityReport).verdict).toBe("blocked");
+    expect(seen.at(-1)).toEqual({ repositoryUrl: "https://github.com/example/r-only" });
+
+    const extra = new FormData();
+    extra.append("paper", new Blob([new Uint8Array(paper)]), "paper.pdf");
+    extra.append("apiKey", "sk-x");
+    expect((await fetch(`${base}/api/runnability`, { method: "POST", body: extra })).status).toBe(400);
+
+    // An open study (a different PDF, no reviewed case) is refused before any model is called.
+    const refused = await upload(await paperPdf(true));
+    expect(refused.status).toBe(422);
+    expect(((await refused.json()) as { error: string }).error).toMatch(/Won't run here/u);
+    expect(selections).toHaveLength(0);
+    expect(store.listActiveRuns()).toHaveLength(0);
+
+    // The reviewed case skips the check.
+    const calls = seen.length;
+    const reviewed = await upload(paper, "paper.pdf", { reviewedCaseId: "fixture-rf-accuracy" });
+    expect(reviewed.status).toBe(202);
+    expect(seen.length).toBe(calls);
+    await api.idle();
   });
 
   it("refuses research conditions unless the server enables them, and runs one when it does", async () => {

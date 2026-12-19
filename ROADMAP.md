@@ -155,6 +155,12 @@ Gets an open-weight model through the blinded study without relaxing the plan re
 
 See `docs/phases/phase-06/subphase-06-08-open-weight-models.md`.
 
+### 6.12 Up-front runnability check — `DONE`
+
+Before any model is called, a free static check reads the PDF and the pinned repository and says whether the paper is likely to run here: code language, GPU need, GPU-only packages, dataset reachability and size, entry point, and a rough runtime. The New Study page shows it and blocks Start on a "won't run" verdict, and the server refuses such open studies too. Reviewed cases skip it.
+
+See `docs/phases/phase-06/subphase-06-12-runnability-check.md`.
+
 ## Change rule
 
 If a completed sub-phase is later reverted or materially changed:
