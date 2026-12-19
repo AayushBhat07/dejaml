@@ -1,4 +1,4 @@
-# Sub-phase 6.10 — Google Gemini as a model provider
+# Sub-phase 6.11 — Google Gemini as a model provider
 
 **Status:** `IN PROGRESS` (code and tests done; the first real Urban runs need a Gemini API key)
 **Completed:** `—`
@@ -119,4 +119,4 @@ plan approved, the measured value is 79.88 like Sonnet's, and no harness failure
 
 ## Next
 
-`6.10 — first real Gemini runs` once the key and spend are approved.
+`6.11 — first real Gemini runs` once the key and spend are approved.

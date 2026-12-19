@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "gemini-4-hydrogen-urban-2026-12",
-  "note": "Product check for the Google Gemini provider (sub-phase 6.10): Urban Land Cover x blind (the default) in the open lab x 3 replicates, run once with DEJAML_ACCEPT_PROVIDER=google and DEJAML_ACCEPT_MODEL=gemini-4-hydrogen. The Sonnet baseline is the two blind/open Urban rows in results/01-smoke-open-lab (same paper, arm and seed). Not a study arm: it compares plan-review pass rate, measured value and cost.",
+  "note": "Product check for the Google Gemini provider (sub-phase 6.11): Urban Land Cover x blind (the default) in the open lab x 3 replicates, run once with DEJAML_ACCEPT_PROVIDER=google and DEJAML_ACCEPT_MODEL=gemini-4-hydrogen. The Sonnet baseline is the two blind/open Urban rows in results/01-smoke-open-lab (same paper, arm and seed). Not a study arm: it compares plan-review pass rate, measured value and cost.",
   "seed": 20261028,
   "replicates": 3,
   "papers": [

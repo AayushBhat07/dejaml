@@ -155,11 +155,11 @@ Gets an open-weight model through the blinded study without relaxing the plan re
 
 See `docs/phases/phase-06/subphase-06-08-open-weight-models.md`.
 
-### 6.10 Google Gemini as a model provider — `IN PROGRESS`
+### 6.11 Google Gemini as a model provider — `IN PROGRESS`
 
 Adds Google's Gemini API (default model Gemini 4 Hydrogen) as a provider at a fixed official endpoint, next to Anthropic, OpenAI, Cheaper Inference and custom endpoints; Claude stays the default. The OpenAI-compatible adapter now keeps Gemini's thought signatures on tool calls and counts thinking tokens as output. A 3-run Urban comparison with Sonnet is planned and needs a Gemini key.
 
-See `docs/phases/phase-06/subphase-06-10-gemini-provider.md`.
+See `docs/phases/phase-06/subphase-06-11-gemini-provider.md`.
 
 ## Change rule
 
