@@ -1,6 +1,6 @@
 # Sub-phase 6.11 — Google Gemini as a model provider
 
-**Status:** `IN PROGRESS` (code and tests done; the first real Urban runs need a Gemini API key)
+**Status:** `IN PROGRESS` (first real Urban run on 19 Dec 2026 measured 79.88 like Sonnet; the Independent Reviewer ran out of output on thinking, fixed here, rerun pending)
 **Completed:** `—`
 **Commit:** `fill after the first real Gemini run`
 **Owner:** `aayush`
@@ -52,6 +52,11 @@ accept the existing `custom` provider for one turn, then fail every agent on its
 - **Thinking tokens counted.** Output tokens are `max(completion_tokens, total_tokens - prompt_tokens)`. For
   OpenAI and Cheaper Inference the two are equal, so nothing changes there.
 - **`max_tokens`** for the Google provider only (`maxTokensField` option on the OpenAI-compatible adapter).
+- **Thinking headroom.** Gemini counts hidden thinking inside `max_tokens`, so the Google adapter adds
+  `DEJAML_GOOGLE_THINKING_TOKENS` (default 24,576, 0 to 65,536) to each call's cap. The runtime's per-turn cap
+  (8,000) still applies to the visible reply. `DEJAML_GOOGLE_REASONING_EFFORT` (minimal, low, medium, high) is
+  sent as `reasoning_effort` when set. When a turn ends at the output limit without a tool call, the runtime now
+  tells the agent that, instead of saying the server dropped a tool call.
 - **Acceptance route.** `accept-real-paper.mjs` accepts `google` as a direct vendor API, only on
   `https://generativelanguage.googleapis.com`.
 - `DEJAML_GOOGLE_API_KEY` is read from the secret provider (`boundaries.ts`), counts as a configured provider
@@ -116,6 +121,18 @@ tokenization could make it $0.50 to $1.50. Three runs should cost $2 to $4; stop
 Pass bar for offering Gemini as a real alternative: at least 2 of 3 runs reach a measured value with the
 plan approved, the measured value is 79.88 like Sonnet's, and no harness failure is caused by the provider
 (HTTP 400s about thought signatures, empty turns, malformed tool calls).
+
+## Real runs (19 Dec 2026, Mac, test branch main + PR #35 + this PR)
+
+| Run | Result |
+| --- | --- |
+| `run_37c0f794` (2:45 pm IST) | Every call HTTP 503 "high demand"; inconclusive, $0. |
+| `run_ee4012c4` (~5 pm IST) | 503s, then HTTP 429 `generate_content_free_tier_requests` limit 20: the key was on the free tier. $0. |
+| `run_979c3d2e` (~10:30 pm IST, billing on) | Plan approved first try, 0 re-plans, no 503/429, no thought-signature errors. Engineer and the fresh-lab replay both measured **79.88** (paper 81.66, tolerance 1), 0 files changed, 1 official run (exit 0). 159,993 input + 305,449 cached input, 43,087 output tokens, 37 model calls, 4 min 47 s, **$1.02** (cached tokens unpriced). Status inconclusive: the Independent Reviewer made 3 tool calls, then 3 turns each used the whole 8,000-token cap with no tool call, so engineer-1 was not reviewed. |
+
+Sonnet's two blind/open Urban runs: plan approved first try, 79.88, not_reproduced, about $0.94 and $1.07 at list
+price. So Gemini matched Sonnet's measurement at about the same cost, and the one failure was the thinking
+budget, fixed above. Repeat runs (#12) only run in the locked lab, so this open-lab matrix does not exercise them.
 
 ## Next
 

@@ -171,8 +171,10 @@ describe("Google Gemini over the guarded fetch", () => {
     const hit = ep.server.hits[0]!;
     expect(hit.headers["authorization"]).toBe(`Bearer ${KEY}`);
     const body = JSON.parse(hit.body);
-    expect(body).toMatchObject({ model: MODEL, max_tokens: 64 });
+    // The turn's 64 tokens plus the default headroom for hidden thinking; no reasoning_effort unless set.
+    expect(body).toMatchObject({ model: MODEL, max_tokens: 64 + 24_576 });
     expect(body).not.toHaveProperty("max_completion_tokens");
+    expect(body).not.toHaveProperty("reasoning_effort");
     expect(res.toolCalls).toEqual([
       {
         id: "call_g_1",
@@ -186,6 +188,20 @@ describe("Google Gemini over the guarded fetch", () => {
     // 300 thinking tokens are in total_tokens only; Google bills them as output.
     expect(res.usage).toEqual({ inputTokens: 1000, outputTokens: 300 });
     expect(res.costUsd).toBeCloseTo((1000 * 1.5 + 300 * 7.5) / 1_000_000, 9);
+  });
+
+  it("takes the thinking headroom and reasoning effort from the environment, and refuses bad values", async () => {
+    const ep = await endpoint((res) => json(res, 200, COMPLETION));
+    const config = loadProviderConfig({ ...ENV, DEJAML_GOOGLE_THINKING_TOKENS: "0", DEJAML_GOOGLE_REASONING_EFFORT: "low" });
+    await createChatProvider(config, "google", MODEL, { netGuard: ep.netGuard }).chat(request());
+    expect(JSON.parse(ep.server.hits[0]!.body)).toMatchObject({ max_tokens: 64, reasoning_effort: "low" });
+    for (const bad of [
+      { DEJAML_GOOGLE_THINKING_TOKENS: "70000" },
+      { DEJAML_GOOGLE_THINKING_TOKENS: "-1" },
+      { DEJAML_GOOGLE_REASONING_EFFORT: "max" },
+    ]) {
+      expect(() => loadProviderConfig({ ...ENV, ...bad })).toThrow(ProviderConfigError);
+    }
   });
 
   it("echoes the thought signature back on the next turn, exactly where it arrived", async () => {

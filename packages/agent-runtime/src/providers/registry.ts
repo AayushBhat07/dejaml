@@ -4,7 +4,7 @@ import { AnthropicChatProvider } from "./anthropic.js";
 import { OPENAI_DEFAULT_BASE_URL, OpenAIChatProvider, OpenAICompatibleChatProvider } from "./openai.js";
 import { DEFAULT_PRICES, PRICE_TABLE_ENV, PriceTableError, parsePriceTable } from "./pricing.js";
 import type { FetchLike, NetGuardSeams, RetryOptions } from "./retry.js";
-import type { Sampling } from "./openai.js";
+import type { ReasoningEffort, Sampling } from "./openai.js";
 import type { ChatProvider, ModelPrice } from "./types.js";
 
 /**
@@ -39,6 +39,10 @@ export const PROVIDER_ENV = {
   /** Google Gemini API (Google's own OpenAI-compatible endpoint, fixed in code). */
   googleKey: "DEJAML_GOOGLE_API_KEY",
   googleModels: "DEJAML_GOOGLE_MODELS",
+  /** Extra output tokens per call for Gemini's hidden thinking (0 to 65536, default 24576). */
+  googleThinkingTokens: "DEJAML_GOOGLE_THINKING_TOKENS",
+  /** Optional Gemini `reasoning_effort`: minimal, low, medium or high (unset = Google's default). */
+  googleReasoningEffort: "DEJAML_GOOGLE_REASONING_EFFORT",
   prices: PRICE_TABLE_ENV,
 } as const;
 
@@ -95,6 +99,12 @@ export const CHEAPER_INFERENCE_ENDPOINT_ENV: readonly string[] = Object.freeze([
 export const GOOGLE_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai";
 export const GOOGLE_HOST = "generativelanguage.googleapis.com";
 export const GOOGLE_LABEL = "Google Gemini";
+/**
+ * Gemini counts hidden thinking inside `max_tokens`. The runtime's per-turn cap
+ * (8,000) is meant for the visible reply and tool call, so the Google adapter
+ * adds this much headroom for thinking on every call.
+ */
+export const DEFAULT_GOOGLE_THINKING_TOKENS = 24_576;
 export const DEFAULT_GOOGLE_MODELS: readonly string[] = Object.freeze(["gemini-4-hydrogen"]);
 export const GOOGLE_ENDPOINT_ENV: readonly string[] = Object.freeze([
   "DEJAML_GOOGLE_BASE_URL",
@@ -131,6 +141,8 @@ export type ProviderConfig = {
   readonly allowHttp?: boolean;
   /** Fixed sampling settings (`custom` only). */
   readonly sampling?: Readonly<Sampling>;
+  /** Thinking headroom and effort (`google` only). */
+  readonly thinking?: Readonly<{ headroomTokens: number; reasoningEffort?: ReasoningEffort }>;
   readonly hasServerKey: boolean;
   readonly available: boolean;
 };
@@ -425,6 +437,18 @@ export function loadProviderConfig(env: Env): LoadedProviderConfig {
     }
     const key = parseKey(env, PROVIDER_ENV.googleKey, problems);
     const models = parseModels(env, PROVIDER_ENV.googleModels, problems) ?? [...DEFAULT_GOOGLE_MODELS];
+    let headroomTokens = DEFAULT_GOOGLE_THINKING_TOKENS;
+    const rawThinking = read(env, PROVIDER_ENV.googleThinkingTokens);
+    if (rawThinking !== undefined) {
+      if (/^\d{1,5}$/u.test(rawThinking) && Number(rawThinking) <= 65_536) headroomTokens = Number(rawThinking);
+      else problems.push(`${PROVIDER_ENV.googleThinkingTokens} must be an integer from 0 to 65536`);
+    }
+    const rawEffort = read(env, PROVIDER_ENV.googleReasoningEffort);
+    let reasoningEffort: ReasoningEffort | undefined;
+    if (rawEffort !== undefined) {
+      if (["minimal", "low", "medium", "high"].includes(rawEffort)) reasoningEffort = rawEffort as ReasoningEffort;
+      else problems.push(`${PROVIDER_ENV.googleReasoningEffort} must be minimal, low, medium or high`);
+    }
     const hasServerKey = key !== undefined;
     add(
       {
@@ -436,6 +460,7 @@ export function loadProviderConfig(env: Env): LoadedProviderConfig {
         baseUrl: GOOGLE_BASE_URL,
         endpointAccess: "public",
         allowHttp: false,
+        thinking: { headroomTokens, ...(reasoningEffort !== undefined ? { reasoningEffort } : {}) },
         hasServerKey,
         available: models.length > 0 && hasServerKey,
       },
@@ -632,6 +657,8 @@ export function createChatProvider(
           access: "public",
           allowHttp: false,
           maxTokensField: "max_tokens",
+          thinkingHeadroomTokens: provider.thinking?.headroomTokens ?? DEFAULT_GOOGLE_THINKING_TOKENS,
+          ...(provider.thinking?.reasoningEffort !== undefined ? { reasoningEffort: provider.thinking.reasoningEffort } : {}),
           ...(options.netGuard !== undefined ? { netGuard: options.netGuard } : {}),
         });
       }

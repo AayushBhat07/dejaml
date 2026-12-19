@@ -66,7 +66,17 @@ export type OpenAICompatibleChatProviderOptions = Omit<ProviderHttpOptions, "fet
    * Google's OpenAI-compatible Gemini endpoint documents `max_tokens`.
    */
   maxTokensField?: MaxTokensField;
+  /**
+   * Extra tokens added to the output cap for hidden thinking. Gemini counts
+   * thinking inside `max_tokens`, so without headroom a long thought can use
+   * the whole turn and leave no room for the tool call.
+   */
+  thinkingHeadroomTokens?: number;
+  /** Sent as `reasoning_effort` when set (Gemini: minimal, low, medium or high). */
+  reasoningEffort?: ReasoningEffort;
 };
+
+export type ReasoningEffort = "minimal" | "low" | "medium" | "high";
 
 export type MaxTokensField = "max_completion_tokens" | "max_tokens";
 
@@ -96,6 +106,7 @@ export type OpenAIRequestBody = {
   tool_choice?: "auto";
   max_completion_tokens?: number;
   max_tokens?: number;
+  reasoning_effort?: ReasoningEffort;
   temperature?: number;
   seed?: number;
   stream?: true;
@@ -148,13 +159,16 @@ export function buildOpenAIRequestBody(
   request: ChatRequest,
   sampling: Sampling = {},
   maxTokensField: MaxTokensField = "max_completion_tokens",
+  thinking: { headroomTokens?: number; reasoningEffort?: ReasoningEffort } = {},
 ): OpenAIRequestBody {
   const body: OpenAIRequestBody = {
     model: request.model,
     messages: toOpenAIMessages(request.system, request.messages),
   };
-  if (maxTokensField === "max_tokens") body.max_tokens = request.maxOutputTokens;
-  else body.max_completion_tokens = request.maxOutputTokens;
+  const cap = request.maxOutputTokens + (thinking.headroomTokens ?? 0);
+  if (maxTokensField === "max_tokens") body.max_tokens = cap;
+  else body.max_completion_tokens = cap;
+  if (thinking.reasoningEffort !== undefined) body.reasoning_effort = thinking.reasoningEffort;
   if (sampling.temperature !== undefined) body.temperature = sampling.temperature;
   if (sampling.seed !== undefined) body.seed = sampling.seed;
   if (request.tools.length > 0) {
@@ -245,6 +259,7 @@ class OpenAIWireProvider implements ChatProvider {
   readonly #label: string;
   readonly #sampling: Sampling;
   readonly #maxTokensField: MaxTokensField;
+  readonly #thinking: { headroomTokens?: number; reasoningEffort?: ReasoningEffort };
 
   constructor(
     kind: WireKind,
@@ -256,10 +271,12 @@ class OpenAIWireProvider implements ChatProvider {
     endpoint: { access: EndpointAccess; allowHttp: boolean; seams?: NetGuardSeams | undefined },
     sampling: Sampling = {},
     maxTokensField: MaxTokensField = "max_completion_tokens",
+    thinking: { headroomTokens?: number; reasoningEffort?: ReasoningEffort } = {},
   ) {
     this.kind = kind;
     this.#sampling = { ...sampling };
     this.#maxTokensField = maxTokensField;
+    this.#thinking = { ...thinking };
     this.id = id;
     this.#label = label;
     this.#baseUrl = baseUrl.replace(/\/+$/, "");
@@ -296,7 +313,7 @@ class OpenAIWireProvider implements ChatProvider {
 
   async chat(request: ChatRequest): Promise<ChatResponse> {
     assertModelAllowed(this.#models, request.model, this.#label);
-    const body = JSON.stringify(buildOpenAIRequestBody(request, this.#sampling, this.#maxTokensField));
+    const body = JSON.stringify(buildOpenAIRequestBody(request, this.#sampling, this.#maxTokensField, this.#thinking));
     const url = `${this.#baseUrl}/chat/completions`;
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (request.stream) headers["Accept"] = "text/event-stream";
@@ -501,6 +518,8 @@ export class OpenAICompatibleChatProvider extends OpenAIWireProvider {
       fetchImpl: _ignored,
       sampling,
       maxTokensField,
+      thinkingHeadroomTokens,
+      reasoningEffort,
       ...http
     } = options as OpenAICompatibleChatProviderOptions & { fetchImpl?: unknown };
     super(
@@ -513,6 +532,10 @@ export class OpenAICompatibleChatProvider extends OpenAIWireProvider {
       { access, allowHttp, seams: options.netGuard },
       sampling,
       maxTokensField,
+      {
+        ...(thinkingHeadroomTokens !== undefined ? { headroomTokens: thinkingHeadroomTokens } : {}),
+        ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+      },
     );
   }
 }
