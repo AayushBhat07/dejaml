@@ -44,7 +44,7 @@ The dashboard shows only public data: status transitions, public activity summar
 
 - `src/lib/run-client.ts`: `RunClient`, with `HttpRunClient` (POST `/api/runs`, SSE `/api/runs/:id/events?after=n`, POST `/api/runs/:id/cancel`, and the report summary) and `ReplayRunClient`. Every event is validated with `RunEventSchema`.
 - `src/lib/event-log.ts`: an ordered, deduplicated, bounded event log (caps on output lines and telemetry samples per lab, and counts of what was dropped).
-- `src/lib/live-run.ts`: derives agent cards, waiting reasons, labs, the stream, and stages from events.
+- `src/lib/live-run/`: derives agent cards, waiting reasons, labs, the stream, and stages from events.
 - `src/lib/lab.ts`: lab views and the legacy findings in recorded replays.
 - `src/lib/paper.ts`: client-side PDF checks (non-empty, at most 20 MB, `%PDF-` header) and the SHA-256 fingerprint. The server remains authoritative.
 - `src/components/live/`: header, agent roster, activity stream, lab panel, and result.
