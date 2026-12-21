@@ -287,7 +287,7 @@ export type MultiAgentReport = {
     }
   >;
   /** Open lab only: the edits behind official runs of execution rounds that a re-plan replaced (`engineers` holds the last round). */
-  earlierEdits?: Array<{ round: number; engineer: string; edits: OfficialEdits[] }>;
+  earlierEdits?: EarlierEdits;
   /**
    * The research condition (see ./condition.ts). `shown` is the number the
    * agents were told, published only after the reveal; `controlRerun` is the
@@ -409,13 +409,19 @@ type EngineerRecord = EngineerOutcome & {
   artifacts: Array<{ path: string; sha256: string; bytes: number }>;
   environment: EngineerLab["environment"];
   officialStdoutTail: string;
+  /** Saved for the Reviewers, who may start after a restart. */
+  exports: ExportedArtifact[];
   /** Open lab only: the edits behind each official run. */
   edits: OfficialEdits[];
   /** Open lab only: the Engineer's final setup run once more by code alone, in the same lab. */
   replay: ControlRerun | null;
 };
+type EarlierEdits = Array<{ round: number; engineer: string; edits: OfficialEdits[] }>;
 type ExecuteStageOutput = {
+  round: number;
   engineers: EngineerRecord[];
+  /** Open lab only: the edits of the rounds a re-plan replaced. */
+  earlierEdits: EarlierEdits;
   failure: { code: string; outcome: PreparationFailure["outcome"]; message: string } | null;
 };
 type ReviewStageOutput = {
@@ -936,7 +942,6 @@ export async function runMultiAgentStudy(
   let policyOut = null as PolicyStageOutput | null;
   let prepOut = null as PrepareStageOutput | null;
   let execOut = null as ExecuteStageOutput | null;
-  const earlierEdits: Array<{ round: number; engineer: string; edits: OfficialEdits[] }> = [];
   let reviewOut = null as ReviewStageOutput | null;
   const stopReasons: string[] = [];
   const policyViolations: string[] = [];
@@ -954,10 +959,14 @@ export async function runMultiAgentStudy(
     const used = usedReplans();
     return !used.has(reason) && used.size < config.maxReplans;
   };
-  let replanGuidance: Array<{ reason: StageRetryReason; guidance: string; evidence: Record<string, unknown> }> = [];
+  /** What each re-plan asked for, read from the board so that a restart keeps it. */
+  const replanGuidance = (): Array<Record<string, unknown>> =>
+    board
+      .list(["note"])
+      .filter((entry) => entry.authorRole === "system" && entry.payload.replan !== undefined)
+      .map(({ payload }) => ({ reason: payload.replan, guidance: payload.guidance, evidence: payload.evidence }));
 
   async function replan(reason: StageRetryReason, guidance: string, evidence: Record<string, unknown>): Promise<void> {
-    replanGuidance = [...replanGuidance, { reason, guidance, evidence }];
     board.post({
       kind: "note",
       authorAgentId: null,
@@ -1160,7 +1169,7 @@ export async function runMultiAgentStudy(
           datasetHostsAllowed: config.datasetPolicy.allowedHosts,
           trustedCompatibilityConstraints: config.trustedConstraints,
           dependencyPreparation: deps.dependencies ? "available" : "disabled on this server",
-          previousRounds: withhold(replanGuidance),
+          previousRounds: replanGuidance(),
           ...(target ? { reviewedTarget: plannerTarget(target, { runAs: config.planRevision === true }) } : {}),
         },
         schema: PlanSchema,
@@ -1299,12 +1308,68 @@ export async function runMultiAgentStudy(
     return "approved";
   }
 
+  /** Fetches the approved wheels and dataset for the labs; both are pinned by hash. */
+  async function fetchPrepared(contract: ClaimContract): Promise<void> {
+    if (contract.environment.requirements.length && deps.dependencies) {
+      ctx.prepared = await deps.dependencies.prepare({
+        runId,
+        platform: contract.environment.platform,
+        requirements: contract.environment.requirements,
+        constraints: contract.environment.compatibilityConstraints,
+        signal: study.signal,
+      });
+      const { wheelhouseDir: _dir, ...recorded } = ctx.prepared;
+      board.post({ kind: "dependency_manifest", authorAgentId: null, authorRole: "system", payload: recorded });
+      event(
+        "dependencies_prepared",
+        "completed",
+        `Prepared ${ctx.prepared.packages.length} verified wheels for ${ctx.prepared.containerPlatform}`,
+        {
+          manifestSha256: ctx.prepared.manifestSha256,
+          packages: ctx.prepared.packages.length,
+          changes: ctx.prepared.changes,
+        },
+      );
+    }
+    const source = contract.dataset.source;
+    if (source.kind === "download") {
+      if (!deps.datasets)
+        throw new PreparationFailure("datasets_disabled", "dataset downloads are disabled on this server", "policy_blocked");
+      const root = join(workDir, "datasets");
+      await mkdir(root, { recursive: true, mode: 0o711 });
+      const dataset = await deps.datasets.acquire({
+        runId,
+        name: contract.dataset.name,
+        url: source.url,
+        sha256: source.sha256,
+        extract: source.extract,
+        destinationDir: join(root, "d0"),
+        signal: study.signal,
+      });
+      ctx.datasets.push(dataset);
+      board.post({
+        kind: "dataset_receipt",
+        authorAgentId: null,
+        authorRole: "system",
+        payload: { ...dataset.identity, labPath: dataset.labPath },
+      });
+      event(
+        "dataset_acquired",
+        "completed",
+        `Downloaded dataset ${contract.dataset.name} (${dataset.identity.bytes} bytes, checksum verified)`,
+        { sha256: dataset.identity.sha256 },
+      );
+    }
+  }
+
   async function prepare(): Promise<"ready" | "replan" | "stop"> {
     const contract = ctx.contract!;
-    // On resume, a completed preparation whose files are gone is prepared again (it is hash-pinned and deterministic).
+    // On resume, a completed preparation whose files are gone is prepared again (it is hash-pinned and deterministic),
+    // unless the labs already ran: invalidating it would throw away their finished, perhaps locked, measurement.
     const saved = stages.stage(runId, "preparing");
     if (
       saved.status === "completed" &&
+      stages.stage(runId, "executing").status !== "completed" &&
       !ctx.prepared &&
       ((saved.output as PrepareStageOutput | null)?.dependencies || (saved.output as PrepareStageOutput | null)?.datasets.length)
     ) {
@@ -1318,56 +1383,8 @@ export async function runMultiAgentStudy(
           digest: labImage.digest,
           imageId: labImage.imageId,
         });
-        if (contract.environment.requirements.length && deps.dependencies) {
-          ctx.prepared = await deps.dependencies.prepare({
-            runId,
-            platform: contract.environment.platform,
-            requirements: contract.environment.requirements,
-            constraints: contract.environment.compatibilityConstraints,
-            signal: study.signal,
-          });
-          const { wheelhouseDir: _dir, ...recorded } = ctx.prepared;
-          board.post({ kind: "dependency_manifest", authorAgentId: null, authorRole: "system", payload: recorded });
-          event(
-            "dependencies_prepared",
-            "completed",
-            `Prepared ${ctx.prepared.packages.length} verified wheels for ${ctx.prepared.containerPlatform}`,
-            {
-              manifestSha256: ctx.prepared.manifestSha256,
-              packages: ctx.prepared.packages.length,
-              changes: ctx.prepared.changes,
-            },
-          );
-        }
+        await fetchPrepared(contract);
         const source = contract.dataset.source;
-        if (source.kind === "download") {
-          if (!deps.datasets)
-            throw new PreparationFailure("datasets_disabled", "dataset downloads are disabled on this server", "policy_blocked");
-          const root = join(workDir, "datasets");
-          await mkdir(root, { recursive: true, mode: 0o711 });
-          const dataset = await deps.datasets.acquire({
-            runId,
-            name: contract.dataset.name,
-            url: source.url,
-            sha256: source.sha256,
-            extract: source.extract,
-            destinationDir: join(root, "d0"),
-            signal: study.signal,
-          });
-          ctx.datasets.push(dataset);
-          board.post({
-            kind: "dataset_receipt",
-            authorAgentId: null,
-            authorRole: "system",
-            payload: { ...dataset.identity, labPath: dataset.labPath },
-          });
-          event(
-            "dataset_acquired",
-            "completed",
-            `Downloaded dataset ${contract.dataset.name} (${dataset.identity.bytes} bytes, checksum verified)`,
-            { sha256: dataset.identity.sha256 },
-          );
-        }
         const datasets = ctx.datasets.map((item) => item.identity);
         if (source.kind === "package") {
           // The dataset's identity is the verified wheel that carries it.
@@ -1448,20 +1465,31 @@ export async function runMultiAgentStudy(
     const contract = ctx.contract!;
     const adapter = planOut?.plan?.adapter ?? null;
     const labImage = prepOut!.labImage!;
-    const attempt = stages.stage(runId, "executing").attempt;
-    for (const item of execOut?.engineers ?? []) {
-      if (item.edits.length) earlierEdits.push({ round: attempt, engineer: item.label, edits: item.edits });
-    }
+    const before = stages.stage(runId, "executing");
+    const nextRound = before.attempt + 1;
+    // A stage that runs again still holds the output of the round it replaces.
+    const replaced = before.output as ExecuteStageOutput | null;
+    const earlierEdits: EarlierEdits = [
+      ...(replaced?.earlierEdits ?? []),
+      ...(replaced?.engineers ?? []).flatMap((item) =>
+        item.edits.length ? [{ round: replaced!.round, engineer: item.label, edits: item.edits }] : [],
+      ),
+    ];
     execOut = await runStage<ExecuteStageOutput>("executing", async () => {
       const count = Math.max(1, Math.min(3, config.engineers));
       try {
         const engineers = await Promise.all(
-          Array.from({ length: count }, (_, index) => runEngineer(`engineer-${index + 1}`, attempt + 1, contract, adapter, labImage)),
+          Array.from({ length: count }, (_, index) => runEngineer(`engineer-${index + 1}`, nextRound, contract, adapter, labImage)),
         );
-        return { engineers, failure: null };
+        return { round: nextRound, engineers, earlierEdits, failure: null };
       } catch (error) {
         if (!(error instanceof PreparationFailure)) throw error;
-        return { engineers: [], failure: { code: error.code, outcome: error.outcome, message: error.message } };
+        return {
+          round: nextRound,
+          engineers: [],
+          earlierEdits,
+          failure: { code: error.code, outcome: error.outcome, message: error.message },
+        };
       }
     });
     restoreLabs(execOut.engineers);
@@ -1673,6 +1701,7 @@ export async function runMultiAgentStudy(
     // After a restart the labs are gone; their records come back from the stage output for the Reviewers.
     for (const item of engineers) {
       if (ctx.labsByAgent.has(item.engineerAgentId)) continue;
+      ctx.exports.set(item.engineerAgentId, item.exports);
       ctx.labsByAgent.set(item.engineerAgentId, {
         agentId: item.engineerAgentId,
         label: item.label,
@@ -1903,6 +1932,7 @@ export async function runMultiAgentStudy(
       artifacts: exported.map((item) => ({ path: item.path, sha256: item.sha256, bytes: item.bytes })),
       environment: lab.environment,
       officialStdoutTail: lab.official?.stdoutTail.slice(-8_000) ?? "",
+      exports: exported,
       edits: lab.edits,
       replay,
     };
@@ -2191,6 +2221,12 @@ export async function runMultiAgentStudy(
     if (prepOut?.failure) return skipped("the lab was never prepared");
     const agentId = `control_${stableAgentId(runId, "control").slice(4)}`;
     try {
+      // A study resumed after its labs ran has no prepared files yet.
+      if ((prepOut?.dependencies && !ctx.prepared) || (contract.dataset.source.kind === "download" && !ctx.datasets.length)) {
+        await fetchPrepared(contract);
+        if (ctx.prepared?.manifestSha256 !== prepOut?.dependencies?.manifestSha256)
+          return skipped("the packages prepared after a restart are not the ones the study used");
+      }
       const lab = await createStudyLab(agentId, "control", labImage);
       try {
         await setUpLab(lab, contract, planOut?.plan?.adapter ?? null, { control: true });
@@ -2620,9 +2656,17 @@ export async function runMultiAgentStudy(
       dependencies: prepOut?.dependencies ?? null,
       datasets: prepOut?.datasets ?? [],
       engineers: (execOut?.engineers ?? []).map(
-        ({ commands: _commands, officialStdoutTail: _tail, labId: _lab, imageId: _image, environment: _environment, ...rest }) => rest,
+        ({
+          commands: _commands,
+          officialStdoutTail: _tail,
+          exports: _exports,
+          labId: _lab,
+          imageId: _image,
+          environment: _environment,
+          ...rest
+        }) => rest,
       ),
-      ...(earlierEdits.length ? { earlierEdits } : {}),
+      ...(execOut?.earlierEdits?.length ? { earlierEdits: execOut.earlierEdits } : {}),
       result: {
         status: finalStatus,
         computedStatus: decision!.status,
