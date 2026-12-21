@@ -30,11 +30,12 @@ try {
     "DEJAML_ANTHROPIC_API_KEY",
     "DEJAML_OPENAI_API_KEY",
     "DEJAML_CHEAPER_INFERENCE_API_KEY",
+    "DEJAML_GOOGLE_API_KEY",
     "DEJAML_CUSTOM_BASE_URL",
   ].filter((name) => env[name]?.trim());
   if (providerSettings.length === 0) {
     throw new Error(
-      "no model provider is configured; set DEJAML_ANTHROPIC_API_KEY, DEJAML_OPENAI_API_KEY with DEJAML_OPENAI_MODELS, or DEJAML_CHEAPER_INFERENCE_API_KEY in the server environment (see .env.example)",
+      "no model provider is configured; set DEJAML_ANTHROPIC_API_KEY, DEJAML_OPENAI_API_KEY with DEJAML_OPENAI_MODELS, DEJAML_CHEAPER_INFERENCE_API_KEY, or DEJAML_GOOGLE_API_KEY in the server environment (see .env.example)",
     );
   }
   await access(join(root, "cases/urban-land-cover/data/training.csv"));

@@ -9,6 +9,10 @@ in [docs/phases/](docs/phases/).
 
 ### Added
 
+- Google Gemini provider (`DEJAML_GOOGLE_API_KEY`, default model
+  `gemini-4-hydrogen`) at Google's fixed OpenAI-compatible endpoint. The
+  adapter keeps Gemini's tool-call thought signatures and counts thinking
+  tokens as output.
 - Software paper for Science of Computer Programming (`paper/scp/`),
   contributing guide, code of conduct, citation file and this changelog.
 
