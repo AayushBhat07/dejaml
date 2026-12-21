@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { buildPlatformSpec, RunEventSchema, type ExperimentPlan, type RunEvent } from "@dejaml/contracts";
 import { LabManager } from "@dejaml/lab-manager";
 import { RunStore } from "@dejaml/run-store";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { checkDemoAcceptance } from "./acceptance.js";
 import { loadCases, type CuratedCase } from "./cases.js";
@@ -560,6 +560,66 @@ describe("Run API", () => {
     expect(report.study?.condition.controlRerun?.status).toBe("measured");
     expect(report.blindingProof?.find((item) => item.name.startsWith("execution agents saw only"))?.pass).toBe(true);
     expect(runtime.containers.size).toBe(0);
+  });
+
+  it("keeps the research condition for a paper without a reviewed case, and reports when the run really happened", async () => {
+    const url = "https://github.com/example/new-paper";
+    await startServer({ autonomous: true, researchConditions: true, repositoryUrl: url });
+    const response = await upload(await paperPdf(true, url), "paper.pdf", { targetVisibility: "sighted", labMode: "open" });
+    const { runId } = (await response.json()) as { runId: string };
+    await api.idle();
+    const report = (await (await fetch(`${base}/api/runs/${runId}/report`)).json()) as StudyReport;
+    expect(report.study?.condition).toMatchObject({ targetVisibility: "sighted", labMode: "open", controlRerun: { status: "measured" } });
+    const official = report.study!.engineers[0]!.official!;
+    expect(report.lab?.attempt).toMatchObject({ startedAt: official.startedAt, endedAt: official.endedAt });
+    // The attempt ended before the engineer's work was reviewed, not when the report was written.
+    const reviewing = report.study!.transitions.find((item) => item.stage === "reviewing")!;
+    expect(Date.parse(official.endedAt)).toBeLessThanOrEqual(Date.parse(reviewing.at));
+  });
+
+  it("never runs a research condition on the curated path", async () => {
+    await startServer({ autonomous: true, researchConditions: true });
+    const { runId } = (await (await upload(await paperPdf(), "paper.pdf", { targetVisibility: "sighted" })).json()) as { runId: string };
+    await api.idle();
+    const report = (await (await fetch(`${base}/api/runs/${runId}/report`)).json()) as StudyReport;
+    expect(report.study?.condition.targetVisibility).toBe("sighted");
+    await api.close();
+    store.close();
+    serverStarted = false;
+    await startServer({ researchConditions: true });
+    expect((await upload(await paperPdf(), "paper.pdf", { targetVisibility: "sighted" })).status).toBe(400);
+  });
+
+  it("gives the Debugger the number the study's condition shows", async () => {
+    const paper = await paperPdf(false);
+    await startServer({
+      autonomous: true,
+      researchConditions: true,
+      repositoryUrl: "https://github.com/example/new-paper",
+      commitSha: "7f8b1c4cbe5b4caf2f6cc8bc0d6fc31ce2f6bd71",
+      reviewedTargets: await fixtureTarget(paper),
+    });
+    runtime.failFirstRun = true;
+    const { runId } = (await (await upload(paper, "paper.pdf", { targetVisibility: "sighted" })).json()) as { runId: string };
+    await api.idle();
+    const report = (await (await fetch(`${base}/api/runs/${runId}/report`)).json()) as StudyReport;
+    const helper = store.ledger.listAgents(runId).find((agent) => agent.role === "debugger")!;
+    expect((helper.task as { inputs: Record<string, unknown> }).inputs.paperResult).toMatchObject({ value: 81.66 });
+    expect(report.blindingProof?.find((item) => item.name.startsWith("execution agents saw only"))?.pass).toBe(true);
+  });
+
+  it("logs an unexpected error for the operator and tells the client nothing about it", async () => {
+    await startServer();
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(store, "createRun").mockImplementation(() => {
+      throw new Error("disk is full");
+    });
+    const response = await upload(await paperPdf());
+    const logged = log.mock.calls.flat().join("\n");
+    vi.restoreAllMocks();
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain("disk is full");
+    expect(logged).toMatch(/POST \/api\/runs: Error: disk is full/u);
   });
 
   it("requires an explicit claim when one paper has multiple reviewed cases", async () => {

@@ -70,6 +70,7 @@ import {
   LAB_LAYOUT,
   type LabImage,
   type LabImagePort,
+  type LaunchOptions,
   PreparationFailure,
   type PreparedDependencies,
   type StudyConfig,
@@ -562,6 +563,7 @@ export async function runMultiAgentStudy(
     datasets: [],
     labsByAgent: new Map(),
     exports: new Map(),
+    launch: (role, options) => launch(role, options),
     finishLab: (agentId, reason) => finishLab(agentId, reason),
     event,
   };
@@ -809,18 +811,7 @@ export async function runMultiAgentStudy(
    * the label, so a resumed stage finds the same agent instead of starting a
    * duplicate.
    */
-  async function launch<T>(
-    role: AgentRole,
-    options: {
-      stage: WorkStage;
-      label: string;
-      objective: string;
-      inputs: Record<string, unknown>;
-      schema: z.ZodType<T>;
-      parentAgentId?: string | null;
-      idSalt?: string | number;
-    },
-  ): Promise<{ agentId: string; done: Promise<AgentOutcome<T>> }> {
+  async function launch<T>(role: AgentRole, options: LaunchOptions<T>): Promise<{ agentId: string; done: Promise<AgentOutcome<T>> }> {
     const agentId = stableAgentId(runId, options.stage, generation(options.stage), options.label, options.idSalt ?? "");
     let existing = false;
     try {
@@ -1945,6 +1936,8 @@ export async function runMultiAgentStudy(
           cwd: run.cwd,
           exitCode: run.exitCode,
           timedOut: run.timedOut,
+          startedAt: run.startedAt,
+          endedAt: run.endedAt,
           durationMs: run.durationMs,
           stdoutSha256: run.stdoutSha256,
         }
@@ -2469,7 +2462,6 @@ export async function runMultiAgentStudy(
 
   function attemptFor(outcome: EngineerOutcome): Attempt {
     const official = outcome.official!;
-    const now = new Date().toISOString();
     const artifacts = execOut?.engineers.find((item) => item.engineerAgentId === outcome.engineerAgentId)?.artifacts ?? [];
     return {
       id: `${runId}:${outcome.label}:${official.receiptId}`,
@@ -2478,8 +2470,8 @@ export async function runMultiAgentStudy(
       label: "baseline",
       command: { executable: "python", args: official.argv.slice(1), cwd: official.cwd, env: {} },
       changes: planOut?.plan?.adapter ? [`adapter ${planOut.plan.adapter.path}`] : [],
-      startedAt: now,
-      endedAt: now,
+      startedAt: official.startedAt,
+      endedAt: official.endedAt,
       exitCode: official.exitCode,
       timedOut: official.timedOut,
       cancelled: false,

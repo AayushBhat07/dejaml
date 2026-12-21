@@ -7,8 +7,9 @@ import type {
   RepositoryCandidate,
   ResourceBudgetSchema,
   RunEvent,
+  WorkStage,
 } from "@dejaml/contracts";
-import type { BoundedAgentRuntime } from "@dejaml/agent-runtime";
+import type { AgentOutcome, AgentRole, BoundedAgentRuntime } from "@dejaml/agent-runtime";
 import type { ArtifactSummary, LabWorker } from "@dejaml/lab-manager";
 import type { FetchPolicy } from "@dejaml/net-guard";
 import type { acquireGithubRepository, RepositoryReceipt } from "@dejaml/repository-intake";
@@ -167,6 +168,8 @@ export type DatasetPort = {
 
 /** A command run in a lab, as recorded for evidence. */
 export type CommandRecord = CommandReceipt & {
+  startedAt: string;
+  endedAt: string;
   stdoutTail: string;
   stderrTail: string;
   /** True for a run of the approved command through lab_run_official. */
@@ -218,6 +221,16 @@ export type OfficialEdits = {
 
 export type ExportedArtifact = ArtifactSummary & { hostPath: string; text: string | null };
 
+export type LaunchOptions<T> = {
+  stage: WorkStage;
+  label: string;
+  objective: string;
+  inputs: Record<string, unknown>;
+  schema: z.ZodType<T>;
+  parentAgentId?: string | null;
+  idSalt?: string | number;
+};
+
 export type StudyContext = {
   runId: string;
   paper: PaperDocument;
@@ -252,6 +265,8 @@ export type StudyContext = {
   datasets: AcquiredDataset[];
   labsByAgent: Map<string, EngineerLab>;
   exports: Map<string, ExportedArtifact[]>;
+  /** The only way to start an agent: it applies the study's condition, limits and provider. */
+  launch: <T>(role: AgentRole, options: LaunchOptions<T>) => Promise<{ agentId: string; done: Promise<AgentOutcome<T>> }>;
   /** Exports the lab's artifacts and destroys it; later lab tools are refused. */
   finishLab: (agentId: string, reason: string) => Promise<void>;
   event: (type: string, status: RunEvent["status"], summary: string, payload?: Record<string, unknown>) => void;

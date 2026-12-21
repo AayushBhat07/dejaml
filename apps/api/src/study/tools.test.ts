@@ -155,6 +155,9 @@ beforeEach(async () => {
     datasets: [],
     labsByAgent: new Map([["agt_eng", lab]]),
     exports: new Map(),
+    launch: async () => {
+      throw new Error("not called");
+    },
     finishLab: async (agentId: string) => {
       const found = ctx.labsByAgent.get(agentId);
       if (found) found.destroyed = true;
