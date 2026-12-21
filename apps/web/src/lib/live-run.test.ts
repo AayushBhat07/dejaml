@@ -173,6 +173,13 @@ describe("analyzeRun: activity stream and privacy", () => {
     }
   });
 
+  it("files re-runs and replays of the measurement as evidence, and still shows a type it does not know", () => {
+    const categories = ["control_rerun", "final_setup_replay", "repeat_runs", "from_a_newer_version"].map(
+      (type) => analyzeRun([makeEvent(1, { type })]).stream[0]!.category,
+    );
+    expect(categories).toEqual(["evidence", "evidence", "evidence", "stages"]);
+  });
+
   it("never shows a turn's model text, and masks secrets and private host paths", () => {
     const turn = studyEvents.find(byType("agent_turn"))!;
     const view = analyzeRun([

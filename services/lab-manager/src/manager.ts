@@ -11,7 +11,8 @@ import {
   type Attempt,
   type ContainerPlatform,
   type EvidencePointerSchema,
-  type RunEvent,
+  type RunEventInput,
+  type RunEventType,
 } from "@dejaml/contracts";
 import type { z } from "zod";
 
@@ -99,7 +100,7 @@ for base in sys.argv[1:]:
                 os.chmod(path, 0o777)
 `;
 
-export type LabEventInput = Omit<RunEvent, "id" | "sequence" | "timestamp">;
+export type LabEventInput = RunEventInput;
 export type LabEventSink = (event: LabEventInput) => unknown;
 type EvidencePointer = z.infer<typeof EvidencePointerSchema>;
 
@@ -1582,7 +1583,7 @@ export class LabManager {
 
   #emit(
     runId: string,
-    type: string,
+    type: RunEventType,
     status: LabEventInput["status"],
     summary: string,
     publicPayload: Record<string, unknown>,

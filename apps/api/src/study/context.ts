@@ -7,6 +7,7 @@ import type {
   RepositoryCandidate,
   ResourceBudgetSchema,
   RunEvent,
+  RunEventType,
   WorkStage,
 } from "@dejaml/contracts";
 import type { AgentOutcome, AgentRole, EvidenceBoard } from "@dejaml/agent-runtime";
@@ -277,5 +278,5 @@ export type StudyContext = {
   launch: <T>(role: AgentRole, options: LaunchOptions<T>) => Promise<{ agentId: string; done: Promise<AgentOutcome<T>> }>;
   /** Exports the lab's artifacts and destroys it; later lab tools are refused. */
   finishLab: (agentId: string, reason: string) => Promise<void>;
-  event: (type: string, status: RunEvent["status"], summary: string, payload?: Record<string, unknown>) => void;
+  event: (type: RunEventType, status: RunEvent["status"], summary: string, payload?: Record<string, unknown>) => void;
 };
