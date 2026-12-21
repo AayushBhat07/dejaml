@@ -13,6 +13,7 @@ import { RunStore } from "@dejaml/run-store";
 import { loadCases } from "./cases.js";
 import { DEFAULT_STUDY_RESOURCES } from "./pipeline.js";
 import { environmentSecrets, withSecrets } from "./boundaries.js";
+import { cachedChecker, checkRunnability } from "./runnability/check.js";
 import { createApiServer, recoverAfterRestart } from "./server.js";
 import { loadReviewedTargets, localDatasetPort, preparerPort, readinessLabImagePort } from "./study/index.js";
 import { tapeFromEnv } from "./study/tape-files.js";
@@ -91,6 +92,17 @@ const api = createApiServer({
   adminToken: process.env.DEJAML_ADMIN_TOKEN?.trim() || null,
   // The blinding study's sighted and decoy conditions; never on a public server.
   researchConditions: process.env.DEJAML_RESEARCH_CONDITIONS === "1",
+  // The free up-front check; open studies the check says won't run are refused. DEJAML_RUNNABILITY_CHECK=0 turns it off.
+  runnability:
+    process.env.DEJAML_RUNNABILITY_CHECK === "0"
+      ? null
+      : cachedChecker((input) =>
+          checkRunnability(input, {
+            workRoot: join(dataDir, "runnability"),
+            datasetAllowedHosts: datasetHosts,
+            labTimeoutSeconds: number("DEJAML_COMMAND_TIMEOUT_SECONDS", 900),
+          }),
+        ),
   labs,
   providers,
   cases: await loadCases(projectRoot),
