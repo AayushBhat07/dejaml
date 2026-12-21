@@ -200,19 +200,35 @@ export function proveBlinding(input: { store: RunStore; runId: string; report: M
 
   // 9. The comparison, recomputed in code from the revealed value and the locked observation.
   const comparison = blinding.comparison;
-  const lockedValues = observations.flatMap((item) => item?.engineers.map((engineer) => engineer.observedValue) ?? []);
-  const recomputed = target && comparison ? compareRevealed(target, comparison.observed) : null;
+  const lockedValues = observations.flatMap(
+    (item) =>
+      item?.engineers.flatMap((engineer) => [engineer.observedValue, ...(engineer.repeats ?? []).map((repeat) => repeat.observedValue)]) ??
+      [],
+  );
+  // Schema 2 compares every run of the representative engineer; schema 1 one value. Each compared value must be a locked one.
+  const compared = comparison?.observedValues ?? (comparison ? [comparison.observed] : []);
+  let recomputed: ReturnType<typeof compareRevealed> | null = null;
+  try {
+    recomputed = target && comparison ? compareRevealed(target, comparison.observedValues ?? comparison.observed) : null;
+  } catch {
+    recomputed = null;
+  }
   check(
     "comparison recomputes from the revealed target and the locked observation",
     recomputed !== null &&
       comparison !== null &&
-      lockedValues.includes(comparison.observed) &&
+      compared.length > 0 &&
+      compared.every((value) => lockedValues.includes(value)) &&
+      recomputed.observed === comparison.observed &&
+      recomputed.rule === comparison.rule &&
       recomputed.absoluteDelta === comparison.absoluteDelta &&
       recomputed.withinTolerance === comparison.withinTolerance &&
       recomputed.reported === report.result.paperValue &&
       recomputed.tolerance === report.result.tolerance,
     comparison
-      ? `|${comparison.observed} − ${comparison.reported}| = ${comparison.absoluteDelta}, tolerance ${comparison.tolerance}, within: ${comparison.withinTolerance}`
+      ? `|${comparison.observed} − ${comparison.reported}| = ${comparison.absoluteDelta}, tolerance ${comparison.tolerance}${
+          comparison.intervalHalfWidth !== undefined ? `, interval ±${comparison.intervalHalfWidth} over ${compared.length} runs` : ""
+        }, within: ${comparison.withinTolerance}`
       : "no comparison",
   );
 

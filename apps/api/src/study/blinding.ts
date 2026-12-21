@@ -4,6 +4,7 @@ import type { ClaimContract } from "@dejaml/contracts";
 import { BlindingIntegrityError, sha256Hex } from "@dejaml/run-store";
 
 import { canonicalJson } from "./contract.js";
+import { acceptanceBound, runSpread } from "./interval.js";
 import type { PaperClaim, RepositoryMapping } from "./roles.js";
 
 /**
@@ -23,10 +24,14 @@ import type { PaperClaim, RepositoryMapping } from "./roles.js";
  *   the blind review are locked, on the revealed and verified payload.
  */
 
+/** Schema 1: one observed value against the fixed tolerance. Kept so older reports still verify. */
 export const COMPARISON_RULE = "absolute_difference_within_tolerance" as const;
+/** Schema 2 (#12): the mean of repeated runs against the tolerance or the 95% prediction interval, whichever is wider. */
+export const INTERVAL_RULE = "within_tolerance_or_prediction_interval" as const;
+export type ComparisonRule = typeof COMPARISON_RULE | typeof INTERVAL_RULE;
 
 export type SealedTarget = {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   caseId: string | null;
   caseVersion: string | null;
   paperSha256: string;
@@ -34,18 +39,25 @@ export type SealedTarget = {
   metric: { name: string; unit: "fraction" | "percent" | "score" };
   reportedValue: number;
   tolerance: number;
-  comparisonRule: typeof COMPARISON_RULE;
+  comparisonRule: ComparisonRule;
   /** 32 random bytes, hex: the commitment cannot be found by guessing the value. */
   nonce: string;
 };
 
 export type Sealed = { target: SealedTarget; canonical: string; commitment: string };
 
+/** Seals a target. New studies seal schema 2; `schemaVersion: 1` is for tests and fixtures of older reports. */
 export function sealTarget(
   input: Omit<SealedTarget, "schemaVersion" | "comparisonRule" | "nonce">,
   nonce = randomBytes(32).toString("hex"),
+  schemaVersion: 1 | 2 = 2,
 ): Sealed {
-  const target: SealedTarget = { schemaVersion: 1, ...input, comparisonRule: COMPARISON_RULE, nonce };
+  const target: SealedTarget = {
+    schemaVersion,
+    ...input,
+    comparisonRule: schemaVersion === 1 ? COMPARISON_RULE : INTERVAL_RULE,
+    nonce,
+  };
   const canonical = canonicalJson(target);
   return { target, canonical, commitment: sha256Hex(canonical) };
 }
@@ -60,24 +72,57 @@ export function revealTarget(sealed: { canonical: string; commitment: string }):
 }
 
 export type Comparison = {
+  /** Schema 1: the one observed value. Schema 2: the mean of the runs. */
   observed: number;
   reported: number;
   absoluteDelta: number;
   tolerance: number;
   withinTolerance: boolean;
-  rule: typeof COMPARISON_RULE;
+  rule: ComparisonRule;
+  /** Schema 2 only: every run that was compared, and their spread. */
+  observedValues?: number[];
+  observedStd?: number;
+  intervalHalfWidth?: number;
+  /** max(tolerance, intervalHalfWidth): the bound actually applied. */
+  bound?: number;
 };
 
-/** The only comparison of an observation with the paper: ordinary code, after the reveal. */
-export function compareRevealed(target: SealedTarget, observed: number): Comparison {
-  const absoluteDelta = Math.abs(observed - target.reportedValue);
+/**
+ * The only comparison of an observation with the paper: ordinary code, after
+ * the reveal. A schema 1 target compares its single value with the tolerance;
+ * a schema 2 target compares the mean of the runs with the tolerance or the
+ * 95% prediction interval, whichever is wider. Identical runs give the
+ * schema 1 result.
+ */
+export function compareRevealed(target: SealedTarget, observed: number | readonly number[]): Comparison {
+  const values = typeof observed === "number" ? [observed] : [...observed];
+  if (target.comparisonRule !== INTERVAL_RULE) {
+    if (values.length !== 1) throw new BlindingIntegrityError("a schema 1 target compares exactly one value");
+    const value = values[0]!;
+    const absoluteDelta = Math.abs(value - target.reportedValue);
+    return {
+      observed: value,
+      reported: target.reportedValue,
+      absoluteDelta: Math.round(absoluteDelta * 1e9) / 1e9,
+      tolerance: target.tolerance,
+      withinTolerance: absoluteDelta <= target.tolerance + 1e-9,
+      rule: COMPARISON_RULE,
+    };
+  }
+  const spread = runSpread(values);
+  const bound = acceptanceBound(target.tolerance, spread);
+  const absoluteDelta = Math.abs(spread.mean - target.reportedValue);
   return {
-    observed,
+    observed: spread.mean,
     reported: target.reportedValue,
     absoluteDelta: Math.round(absoluteDelta * 1e9) / 1e9,
     tolerance: target.tolerance,
-    withinTolerance: absoluteDelta <= target.tolerance + 1e-9,
-    rule: COMPARISON_RULE,
+    withinTolerance: absoluteDelta <= bound + 1e-9,
+    rule: INTERVAL_RULE,
+    observedValues: values,
+    observedStd: spread.std,
+    intervalHalfWidth: spread.halfWidth,
+    bound,
   };
 }
 
@@ -249,6 +294,19 @@ export type ObservationEngineer = {
   metricOk: boolean;
   metricSource: string | null;
   rawValue: number | null;
+  observedValue: number | null;
+  problem: string | null;
+  /** Repeat runs of the same approved command by code (#12), present when repeats were attempted. */
+  repeats?: ObservationRepeat[];
+};
+
+export type ObservationRepeat = {
+  index: number;
+  seed: number | null;
+  receiptId: string | null;
+  exitCode: number | null;
+  timedOut: boolean;
+  stdoutSha256: string | null;
   observedValue: number | null;
   problem: string | null;
 };
