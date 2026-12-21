@@ -9,7 +9,7 @@ import type {
   RunEvent,
   WorkStage,
 } from "@dejaml/contracts";
-import type { AgentOutcome, AgentRole, BoundedAgentRuntime } from "@dejaml/agent-runtime";
+import type { AgentOutcome, AgentRole, EvidenceBoard } from "@dejaml/agent-runtime";
 import type { ArtifactSummary, LabWorker } from "@dejaml/lab-manager";
 import type { FetchPolicy } from "@dejaml/net-guard";
 import type { acquireGithubRepository, RepositoryReceipt } from "@dejaml/repository-intake";
@@ -245,7 +245,8 @@ export type StudyContext = {
   store: RunStore;
   labs: LabWorker;
   dependencies: DependencyPort | null;
-  runtime: BoundedAgentRuntime;
+  /** The study's shared evidence board. */
+  board: EvidenceBoard;
   config: StudyConfig;
   /** Private per-run directory on the host (checkouts, datasets, exports). */
   workDir: string;

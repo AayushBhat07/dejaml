@@ -104,7 +104,7 @@ export async function runInLab(
   };
   lab.commands.push(record);
   if (official) lab.official = record;
-  ctx.runtime.board(ctx.runId).post({
+  ctx.board.post({
     kind: "command_receipt",
     authorAgentId: actor.agentId === "orchestrator" ? null : actor.agentId,
     authorRole: actor.agentId === "orchestrator" ? "system" : (actor.role as never),

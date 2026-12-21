@@ -99,7 +99,7 @@ beforeEach(async () => {
       },
     } as unknown as StudyContext["labs"],
     dependencies: null,
-    runtime: { board: (runId: string) => new EvidenceBoard(store.ledger, runId) } as unknown as StudyContext["runtime"],
+    board: new EvidenceBoard(store.ledger, "run_t"),
     config: {
       platform: buildPlatformSpec({ architecture: "amd64", python: "3.11" }),
       resources: { cpus: 1, memoryMb: 512, pids: 64, timeoutSeconds: 60, networkDuringRun: false },

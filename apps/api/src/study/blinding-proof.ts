@@ -4,7 +4,7 @@ import { type RunStore, sha256Hex } from "@dejaml/run-store";
 import { compareRevealed, lockObservation, type Observation, revealTarget, type SealedTarget, valueForms } from "./blinding.js";
 import { SHOWN_ROLES } from "./condition.js";
 import { canonicalJson } from "./contract.js";
-import type { MultiAgentReport } from "./study.js";
+import type { MultiAgentReport } from "./report.js";
 import { DOWNGRADES } from "./verdict.js";
 
 /**

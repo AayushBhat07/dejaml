@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { studyTiming, studyUsage } from "./study.js";
+import { studyTiming, studyUsage } from "./report.js";
 
 const usage = (costUsd: number | null, tokens = 100) => ({
   inputTokens: tokens,

@@ -28,7 +28,8 @@ import { proveBlinding } from "./blinding-proof.js";
 import type { DependencyPort } from "./context.js";
 import { fixedLabImagePort } from "./ports.js";
 import { DEFAULT_CONDITION, NO_TUNING_RULE, type StudyCondition } from "./condition.js";
-import { type MultiAgentResult, runMultiAgentStudy } from "./study.js";
+import type { MultiAgentResult } from "./report.js";
+import { runMultiAgentStudy } from "./study.js";
 import { type ClaimTarget, loadClaimTarget } from "./targets.js";
 
 /**
