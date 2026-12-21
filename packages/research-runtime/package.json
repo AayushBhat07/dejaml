@@ -12,12 +12,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run src",
-    "verify:autonomous:docker": "node scripts/verify-autonomous-docker.mjs",
-    "verify:autonomous:live": "node scripts/verify-autonomous-docker.mjs --live"
-  },
-  "devDependencies": {
-    "@dejaml/agent-runtime": "0.1.0"
+    "test": "vitest run src"
   },
   "dependencies": {
     "@dejaml/contracts": "0.1.0",

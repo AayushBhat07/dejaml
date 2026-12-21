@@ -143,7 +143,7 @@ The dependency trust zone in 6.4 (egress-restricted wheel downloads and an offli
 
 ### 6.3 Autonomous multi-agent lab (offline) — `SUPERSEDED`
 
-An autonomous Lab Agent with a Planner, Engineer and Debugger inside each offline lab, three replicas and a Lab Reviewer. Superseded by 6.4 in the same pull request: the API now runs separate agents through the bounded agent runtime. The 6.3 library code and its Docker proof remain in `packages/research-runtime`, but the API no longer calls them.
+An autonomous Lab Agent with a Planner, Engineer and Debugger inside each offline lab, three replicas and a Lab Reviewer. Superseded by 6.4 in the same pull request: the API now runs separate agents through the bounded agent runtime. The unused 6.3 library code and its Docker proof were removed from `packages/research-runtime`.
 
 See `docs/phases/phase-06/subphase-06-03-autonomous-lab-agent.md`.
 

@@ -1,10 +1,18 @@
 import { buildPlatformSpec, type ClaimContract } from "@dejaml/contracts";
 import { describe, expect, it } from "vitest";
 
-import { canonicalJson, checkMetricPattern, planDigest, reconcile, reviewPolicy } from "./contract.js";
+import { canonicalJson, checkMetricPattern, findLiteral, planDigest, reconcile, reviewPolicy } from "./contract.js";
 import { convertUnit, matchAllBounded, parseMetric } from "./metric.js";
 import type { PaperClaim, Plan, Review } from "./roles.js";
-import { applySupervisor, decideStatus, type EngineerOutcome, type RepeatRun, runStatusFor, terminalStageFor } from "./verdict.js";
+import {
+  applySupervisor,
+  decideStatus,
+  type EngineerOutcome,
+  findConsensus,
+  type RepeatRun,
+  runStatusFor,
+  terminalStageFor,
+} from "./verdict.js";
 
 const SHA = "a".repeat(64);
 const COMMIT = "b".repeat(40);
@@ -478,5 +486,43 @@ describe("status from evidence", () => {
     expect(runStatusFor("policy_blocked")).toBe("inconclusive");
     expect(runStatusFor("failed")).toBe("failed");
     expect(runStatusFor("cancelled")).toBe("cancelled");
+  });
+});
+
+const replicaValues = (...items: Array<[string, number]>) => items.map(([agentName, value]) => ({ agentName, value }));
+
+describe("findConsensus", () => {
+  it("agrees when a majority lies within the tolerance and picks the median agent", () => {
+    expect(findConsensus(replicaValues(["agent-1", 79.9], ["agent-2", 80.4], ["agent-3", 79.2]), 2, 2)).toMatchObject({
+      status: "agreed",
+      agreeing: ["agent-3", "agent-1", "agent-2"],
+      representative: "agent-1",
+      spread: 1.2,
+    });
+  });
+
+  it("keeps the agreeing pair and drops an outlier", () => {
+    expect(findConsensus(replicaValues(["agent-1", 79.9], ["agent-2", 91], ["agent-3", 80.5]), 2, 2)).toMatchObject({
+      status: "agreed",
+      agreeing: ["agent-1", "agent-3"],
+      representative: "agent-1",
+    });
+  });
+
+  it("reports disagreement and too few results", () => {
+    expect(findConsensus(replicaValues(["agent-1", 70], ["agent-2", 80], ["agent-3", 90]), 2, 2)).toMatchObject({
+      status: "disagreed",
+      representative: null,
+    });
+    expect(findConsensus(replicaValues(["agent-1", 80]), 2, 2)).toMatchObject({ status: "insufficient", representative: null });
+  });
+});
+
+describe("findLiteral", () => {
+  it("finds a measured value written out in text, but not short constants or parts of longer numbers", () => {
+    expect(findLiteral(0.7988, ["acc = 0.7988"])).toBe("0.7988");
+    expect(findLiteral(79.88, ["print(79.88)"])).toBe("79.88");
+    expect(findLiteral(0.5, ["threshold = 0.5"])).toBeNull();
+    expect(findLiteral(0.7988, ["seed = 17988"])).toBeNull();
   });
 });

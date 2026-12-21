@@ -28,6 +28,7 @@ import type {
 } from "@dejaml/contracts";
 import { WORK_STAGES } from "@dejaml/contracts";
 import { type CleanupReceipt, DEFAULT_LAB_LIMITS, type LabWorker, LabSpecSchema } from "@dejaml/lab-manager";
+import { normalizePackageName, offlineInstallCommands } from "@dejaml/prep";
 import { acquireGithubRepository, cleanupAcquiredRepository } from "@dejaml/repository-intake";
 import {
   BlindingIntegrityError,
@@ -1432,8 +1433,8 @@ export async function runMultiAgentStudy(
         const datasets = ctx.datasets.map((item) => item.identity);
         if (source.kind === "package") {
           // The dataset's identity is the verified wheel that carries it.
-          const normalized = source.package.toLowerCase().replace(/[-_.]+/gu, "-");
-          const wheel = ctx.prepared?.packages.find((item) => item.name.toLowerCase().replace(/[-_.]+/gu, "-") === normalized);
+          const normalized = normalizePackageName(source.package);
+          const wheel = ctx.prepared?.packages.find((item) => normalizePackageName(item.name) === normalized);
           if (!wheel)
             throw new PreparationFailure(
               "dataset_package_missing",
@@ -2196,7 +2197,6 @@ export async function runMultiAgentStudy(
       lab.adapter = { path: adapter.path, content: adapter.content };
     }
     if (ctx.prepared?.installerWheel) {
-      const { offlineInstallCommands } = await import("@dejaml/prep");
       const commands = offlineInstallCommands({
         wheelhouse: `${LAB_LAYOUT.workdir}/${LAB_LAYOUT.wheelsDir}`,
         venv: LAB_LAYOUT.venv,

@@ -3,7 +3,7 @@ import { posix } from "node:path";
 
 import { buildPlatformSpec, type ClaimContract, ClaimContractSchema, type PlatformSpec } from "@dejaml/contracts";
 import type { FetchPolicy } from "@dejaml/net-guard";
-import { findLiteral } from "@dejaml/research-runtime";
+import { normalizePackageName } from "@dejaml/prep";
 
 import { executionContract, findValue, riggedAdapter } from "./blinding.js";
 import type { DependencyPort } from "./context.js";
@@ -222,10 +222,10 @@ export function reviewPolicy(input: {
     if (missing.length) unusable.push(`dataset paths not in the pinned checkout: ${missing.join(", ")}`);
   } else if (source.kind === "package") {
     // The data is identified by the wheel's hash, so the package must be pinned exactly.
-    const name = packageName(source.package);
+    const name = normalizePackageName(source.package);
     const pinned = contract.environment.requirements.some((line) => {
       const match = /^\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*===?\s*[A-Za-z0-9.+!_-]+\s*$/u.exec(line);
-      return match !== null && packageName(match[1] ?? "") === name;
+      return match !== null && normalizePackageName(match[1] ?? "") === name;
     });
     if (!pinned)
       unusable.push(`the dataset comes from package ${source.package}, which the plan must pin exactly (${source.package}==<version>)`);
@@ -288,7 +288,17 @@ function normalizeConstraint(requirement: string): string {
   return requirement.replace(/\s+/gu, "").toLowerCase();
 }
 
-/** PEP 503 normalized package name. */
-function packageName(name: string): string {
-  return name.toLowerCase().replace(/[-_.]+/gu, "-");
+/**
+ * Finds the measured value written out literally in agent-controlled text.
+ * Only values with at least three significant digits are checked, so small
+ * constants such as 0.5 or 10 do not cause false alarms.
+ */
+export function findLiteral(value: number, texts: string[]): string | null {
+  const forms = new Set([String(value), value.toFixed(2), value.toFixed(3), value.toFixed(4)]);
+  for (const form of forms) {
+    if (form.replace(/^-?0?\.?0*/u, "").replace(/[^0-9]/gu, "").length < 3) continue;
+    const pattern = new RegExp(`(?<![0-9.])${form.replace(/[.-]/gu, "\\$&")}(?![0-9])`, "u");
+    if (texts.some((text) => pattern.test(text))) return form;
+  }
+  return null;
 }
