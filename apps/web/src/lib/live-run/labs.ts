@@ -4,7 +4,7 @@ import { describeArgv, redact } from "../redact";
 import { engineerCard } from "./agents";
 import { num, record, str, strings } from "./payload";
 import type { EventRow, RunState } from "./state";
-import type { LabCard } from "./types";
+import { type LabCard, TERMINAL_AGENT_STATUSES } from "./types";
 
 const LAB_TYPES: ReadonlySet<string> = new Set<RunEventType>([
   "lab_create",
@@ -37,6 +37,7 @@ function newLab(labId: string, timestamp: string): LabCard {
     current: null,
     steps: 0,
     official: null,
+    officialRequested: false,
     environment: null,
     lines: [],
     serverDroppedLines: 0,
@@ -150,7 +151,12 @@ export function applyLabEvent(run: RunState, row: EventRow): void {
               if (path) upsertArtifact(lab, path, num(artifact.bytes), str(artifact.sha256));
             }
             if (event.type === "attempt" && event.status === "completed") {
-              lab.official = { exitCode: num(payload.exitCode), durationMs: num(payload.durationMs), summary: event.summary };
+              lab.official = {
+                exitCode: num(payload.exitCode),
+                durationMs: num(payload.durationMs),
+                summary: event.summary,
+                command: lab.current?.text ?? null,
+              };
             }
           }
           break;
@@ -213,12 +219,14 @@ export function applyLabEvent(run: RunState, row: EventRow): void {
     // Lab steps belong to the engineer card named by the lab's label.
     const label = commandAgent ?? (lab ? labLabel.get(lab.labId) : undefined) ?? null;
     if (native && label && (event.type === "agent_command" || event.type === "agent_file")) {
-      const card = engineerCard(run, label, event.timestamp);
+      const card = engineerCard(run, label, event.timestamp, lab?.createdAt);
       row.agentKey = card.key;
       const step = num(payload.step);
       if (card.placeholder) {
         if (event.status === "started")
           card.waitingReason = `The orchestrator is setting up this engineer's sealed lab (step ${step ?? "?"})`;
+      } else if (TERMINAL_AGENT_STATUSES.has(card.status)) {
+        // Repeat runs and cleanup happen in the same lab after its engineer finished; they are not its work.
       } else if (event.type === "agent_command" && event.status === "started") {
         card.status = "using_tool";
         card.activity = `Running lab step ${step ?? "?"}: ${describeArgv(str(payload.executable) ?? "", strings(payload.args), 120)}`;

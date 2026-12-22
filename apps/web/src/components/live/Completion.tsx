@@ -224,6 +224,8 @@ export function Completion({
       : (revealedReport?.signedDifference ?? (observed !== null ? Math.round((observed - paperValue) * 1e6) / 1e6 : null));
   const tolerance = reveal?.tolerance ?? revealedReport?.tolerance ?? null;
   const sealed = paperValue === null && view.blinding.sealed !== null;
+  // The server lists its reasons here too; only an explanation that adds something is a hypothesis.
+  const hypotheses = (report?.hypotheses ?? []).filter((text) => !view.result?.reasons.includes(text));
   const unitWord = unit === "percent" ? "points" : "";
   return (
     <section className="card completion stack" aria-labelledby="completion-title" data-result={statusKey ?? "pending"}>
@@ -344,11 +346,11 @@ export function Completion({
           </ul>
         </div>
       ) : null}
-      {report?.hypotheses.length ? (
+      {hypotheses.length ? (
         <div className="stack-tight">
           <h3 className="lab-subhead">Why the numbers may differ</h3>
           <ul className="hypotheses small">
-            {report.hypotheses.map((text) => (
+            {hypotheses.map((text) => (
               <li key={text}>
                 <Badge>Hypothesis</Badge> {text.replace(/^Hypothesis:\s*/u, "")}
               </li>

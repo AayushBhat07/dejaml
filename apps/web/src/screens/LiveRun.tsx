@@ -2,6 +2,7 @@ import type { RunEvent } from "@dejaml/contracts";
 import { useMemo, useState } from "react";
 
 import { ResearchCampus } from "../components/campus/ResearchCampus";
+import { LabView } from "../components/lab/LabView";
 import { ActivityStream } from "../components/live/ActivityStream";
 import { AgentRoster } from "../components/live/AgentRoster";
 import { BlindingPanel } from "../components/live/BlindingPanel";
@@ -39,16 +40,23 @@ function recordedSummary(events: readonly RunEvent[]): ReportSummary | null {
   };
 }
 
-export type LiveRunLayout = "campus" | "dashboard";
+export type LiveRunLayout = "lab" | "campus" | "dashboard";
 
 const LAYOUT_KEY = "dejaml.liveRunLayout";
 
-/** The layout this browser last chose; the campus when nothing (or no storage) remembers one. */
+const LAYOUTS: ReadonlyArray<{ id: LiveRunLayout; name: string }> = [
+  { id: "lab", name: "Lab" },
+  { id: "campus", name: "Campus" },
+  { id: "dashboard", name: "Dashboard" },
+];
+
+/** The layout this browser last chose; the lab when nothing (or no storage) remembers one. */
 function rememberedLayout(): LiveRunLayout {
   try {
-    return window.localStorage.getItem(LAYOUT_KEY) === "dashboard" ? "dashboard" : "campus";
+    const saved = window.localStorage.getItem(LAYOUT_KEY);
+    return LAYOUTS.find((item) => item.id === saved)?.id ?? "lab";
   } catch {
-    return "campus";
+    return "lab";
   }
 }
 
@@ -128,6 +136,17 @@ export function LiveRun({
   const reviewers = view.cards.filter((card) => card.role === "independent_reviewer" && !card.placeholder);
   const showCompletion = ended || summary !== null;
 
+  const completion = showCompletion ? (
+    <Completion
+      view={view}
+      report={summary}
+      reportHref={reportHref}
+      onDownload={onDownload}
+      onNewStudy={onNewStudy}
+      reviewers={reviewers}
+    />
+  ) : null;
+
   return (
     <div className="live-run stack" data-mode={replay ? "replay" : "live"} data-last-sequence={log.lastSequence} data-testid="live-run">
       <RunHeader
@@ -143,27 +162,22 @@ export function LiveRun({
         cancelling={cancelRequested || view.cancelling}
       />
       <div className="view-switch" role="group" aria-label="Layout">
-        <button type="button" aria-pressed={layout === "campus"} onClick={() => chooseLayout("campus")}>
-          Campus
-        </button>
-        <button type="button" aria-pressed={layout === "dashboard"} onClick={() => chooseLayout("dashboard")}>
-          Dashboard
-        </button>
+        {LAYOUTS.map(({ id, name }) => (
+          <button key={id} type="button" aria-pressed={layout === id} onClick={() => chooseLayout(id)}>
+            {name}
+          </button>
+        ))}
       </div>
+      {layout === "lab" ? (
+        <LabView view={view} campus={campus} now={now}>
+          {completion}
+        </LabView>
+      ) : null}
       {layout === "campus" ? <ResearchCampus model={campus} /> : null}
       {layout === "dashboard" && (view.native || view.blinding.present) ? (
         <BlindingPanel blinding={view.blinding} ended={ended} finalStatus={view.result?.status ?? null} />
       ) : null}
-      {showCompletion ? (
-        <Completion
-          view={view}
-          report={summary}
-          reportHref={reportHref}
-          onDownload={onDownload}
-          onNewStudy={onNewStudy}
-          reviewers={reviewers}
-        />
-      ) : null}
+      {layout === "lab" ? null : completion}
       {layout === "dashboard" ? (
         <div className="dashboard-grid">
           <AgentRoster

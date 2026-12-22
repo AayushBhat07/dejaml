@@ -41,11 +41,13 @@ export function newCard(key: string, role: Role, partial: Partial<AgentCard> = {
   };
 }
 
-export function engineerCard(run: RunState, label: string, timestamp: string): AgentCard {
+export function engineerCard(run: RunState, label: string, timestamp: string, labCreatedAt?: string): AgentCard {
   const { cards, byLabel } = run;
   const key = byLabel.get(label);
   const existing = key ? cards.get(key) : undefined;
   if (existing && !TERMINAL_AGENT_STATUSES.has(existing.status)) return existing;
+  // A finished engineer keeps the lab it worked in; only a lab made after it finished is a new round.
+  if (existing?.endedAt && labCreatedAt && labCreatedAt <= existing.endedAt) return existing;
   // Before its agent starts, the orchestrator sets the engineer's lab up; the card waits and says so.
   const placeholderKey = `engineer:${label}:${timestamp}`;
   const card = newCard(placeholderKey, "lab_engineer", {
@@ -124,6 +126,9 @@ export function applyAgentEvent(run: RunState, row: EventRow): void {
           output: (card.tokens?.output ?? 0) + (num(tokens.output) ?? 0),
         };
         card.waitingReason = null;
+        if (tools.includes("lab_run_official")) {
+          for (const lab of run.labs.values()) if (lab.label === card.label && lab.state !== "removed") lab.officialRequested = true;
+        }
         if (tools.length === 0) {
           card.status = "running";
           card.activity = `Turn ${card.turns}: no tool call`;

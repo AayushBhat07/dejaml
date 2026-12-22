@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 
 import { Badge } from "../components/Badge";
 import { FileDrop } from "../components/FileDrop";
+import { ExplodedLab } from "../components/lab/ExplodedLab";
 import { RunnabilityPanel } from "../components/RunnabilityPanel";
+import { plannedLab } from "../lib/exploded-lab";
 import { checkPaper, formatBytes, type PaperCheck } from "../lib/paper";
 import type { ReviewedCase, RunnabilityReport, ServerConfig, StudyOptions } from "../lib/run-client";
 
@@ -162,25 +164,33 @@ export function NewStudy({
 
   return (
     <section className="hero" aria-labelledby="new-study-title">
-      <div className="stack">
+      <div className="hero-intro stack">
         <h1 id="new-study-title">Rerun one claim from a paper.</h1>
         <p className="hero-lede">
           Upload a machine-learning paper. DéjàML finds its code, picks one reported number, runs the experiment in a disposable lab, and
           shows how the new result compares, with evidence for every step.
         </p>
-        <ul className="scope-list">
-          <li>Text-readable PDFs up to 20 MB. Scanned papers are not supported.</li>
-          <li>The paper must link a public GitHub repository, or you can name one below.</li>
-          <li>
-            Reviewed cases name the claim to study. Every paper goes to a team of separate agents: analysts, a planner, independent
-            engineers in their own offline labs, and reviewers who never see the engineers' reasoning.
-          </li>
-          <li>Unsupported papers end as Inconclusive rather than guessing.</li>
-        </ul>
       </div>
 
-      <div className="card stack">
+      <div className="hero-form stack">
         <h2>New study</h2>
+        <FileDrop onFile={choose} disabled={starting} compact={paper !== null} />
+        {checking ? <p className="muted small">Checking the file…</p> : null}
+        {error ? (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        ) : null}
+        {paper ? (
+          <dl className="file-summary" aria-label="Selected paper">
+            <dt>File</dt>
+            <dd>{paper.file.name}</dd>
+            <dt>Size</dt>
+            <dd>{formatBytes(paper.bytes)}</dd>
+            <dt>SHA-256</dt>
+            <dd className="mono">{paper.sha256}</dd>
+          </dl>
+        ) : null}
         {live ? (
           <fieldset className="stack model-settings" disabled={starting}>
             <legend>Model for the agents</legend>
@@ -215,23 +225,6 @@ export function NewStudy({
               </>
             )}
           </fieldset>
-        ) : null}
-        <FileDrop onFile={choose} disabled={starting} />
-        {checking ? <p className="muted small">Checking the file…</p> : null}
-        {error ? (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        ) : null}
-        {paper ? (
-          <dl className="file-summary" aria-label="Selected paper">
-            <dt>File</dt>
-            <dd>{paper.file.name}</dd>
-            <dt>Size</dt>
-            <dd>{formatBytes(paper.bytes)}</dd>
-            <dt>SHA-256</dt>
-            <dd className="mono">{paper.sha256}</dd>
-          </dl>
         ) : null}
         {live ? (
           <fieldset className="stack model-settings" disabled={starting}>
@@ -305,7 +298,7 @@ export function NewStudy({
             onRecheck={() => void runCheck(paper.file, repositoryUrl.trim())}
           />
         ) : null}
-        <div className="row">
+        <div className="row start-row">
           <button
             className="button"
             type="button"
@@ -326,6 +319,20 @@ export function NewStudy({
             This paper won't run here, so a study can't be started. Name a different repository above if the paper's link is wrong.
           </p>
         ) : null}
+      </div>
+
+      <div className="hero-lab">
+        <ExplodedLab model={plannedLab(paper !== null, starting)} label="The lab your paper will run in" />
+        <h2 className="hero-scope-title">What works today</h2>
+        <ul className="scope-list">
+          <li>Text-readable PDFs up to 20 MB. Scanned papers are not supported.</li>
+          <li>The paper must link a public GitHub repository, or you can name one in the form.</li>
+          <li>
+            Reviewed cases name the claim to study. Every paper goes to a team of separate agents: analysts, a planner, independent
+            engineers in their own offline labs, and reviewers who never see the engineers' reasoning.
+          </li>
+          <li>Unsupported papers end as Inconclusive rather than guessing.</li>
+        </ul>
       </div>
     </section>
   );

@@ -1,6 +1,6 @@
 import type { RunEvent } from "@dejaml/contracts";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import recordedRun from "../../../../../fixtures/events/urban-land-cover-success.json";
 import { campusModel } from "../../lib/campus";
@@ -82,7 +82,9 @@ describe("campus model", () => {
 });
 
 describe("Research Campus", () => {
-  it("is the default layout, and the dashboard is one click away", () => {
+  beforeEach(() => window.localStorage.setItem("dejaml.liveRunLayout", "campus"));
+
+  it("is one click away from the dashboard", () => {
     render(<LiveRun {...props} log={logOf(studyEvents)} />);
     const campus = screen.getByTestId("research-campus");
     expect(within(campus).getByTestId("campus-status").textContent).toBe("Reproduced");

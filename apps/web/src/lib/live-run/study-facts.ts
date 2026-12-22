@@ -93,7 +93,12 @@ export function applyStudyEvent(run: RunState, row: EventRow): void {
       if (event.type === "official_run" && label) {
         for (const item of labs.values()) {
           if (item.label === label && item.state !== "removed") {
-            item.official = { exitCode: num(payload.exitCode), durationMs: num(payload.durationMs), summary: event.summary };
+            item.official = {
+              exitCode: num(payload.exitCode),
+              durationMs: num(payload.durationMs),
+              summary: event.summary,
+              command: item.official?.command ?? item.current?.text ?? null,
+            };
           }
         }
       }

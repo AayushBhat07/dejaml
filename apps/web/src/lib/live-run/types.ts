@@ -68,7 +68,9 @@ export type LabCard = {
   } | null;
   steps: number;
   /** The approved command's run, once the engineer ran it. */
-  official: { exitCode: number | null; durationMs: number | null; summary: string } | null;
+  official: { exitCode: number | null; durationMs: number | null; summary: string; command: string | null } | null;
+  /** The engineer asked for the approved command; before that, running commands only set the lab up or look around. */
+  officialRequested: boolean;
   environment: string | null;
   lines: TerminalLine[];
   /** Lines the server held back from the live stream (kept in the bounded attempt log). */

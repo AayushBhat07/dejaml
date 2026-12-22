@@ -9,6 +9,10 @@ in [docs/phases/](docs/phases/).
 
 ### Added
 
+- Exploded lab interface: New Study and the live run are built around a line
+  drawing of the disposable lab whose layers follow the study's own events. It
+  is the default study view; the Research Campus and Dashboard stay available.
+  The interface now has one dark scheme.
 - Google Gemini provider (`DEJAML_GOOGLE_API_KEY`, default model
   `gemini-4-hydrogen`) at Google's fixed OpenAI-compatible endpoint. The
   adapter keeps Gemini's tool-call thought signatures and counts thinking

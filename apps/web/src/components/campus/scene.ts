@@ -67,29 +67,6 @@ const TONES: Record<Tone, string> = {
   system: "#8b95ad",
 };
 
-const LIGHT: Palette = {
-  sky: "#eef2fa",
-  ground: "#e3e9f5",
-  grid: "#c3cde3",
-  walkway: "#f7f9fd",
-  dash: "#9db0ef",
-  wall: "#ffffff",
-  wallTop: "#f1f4fa",
-  rooms: { read: "#e8eefc", plan: "#fbefdc", repo: "#eee9fc", lab: "#dcf3f0", ver: "#fbe5eb", store: "#e8edf5" },
-  furniture: "#ffffff",
-  dark: "#2a3352",
-  screen: "#1d2540",
-  crate: "#e6ebf4",
-  crateFiled: "#9fb8ff",
-  trunk: "#b9a68a",
-  leaf: "#5fbf8a",
-  head: "#ffffff",
-  visor: "#1f2846",
-  hemiSky: "#ffffff",
-  hemiGround: "#c9d2e4",
-  tones: TONES,
-};
-
 const DARK: Palette = {
   sky: "#0e1119",
   ground: "#1a2030",
@@ -148,7 +125,6 @@ export class CampusScene {
   readonly #controls: OrbitControls;
   readonly #themed: Array<[THREE.Color, (palette: Palette) => string]> = [];
   readonly #reduced: boolean;
-  readonly #dark: MediaQueryList | null;
   #palette: Palette | null = null;
   #model: CampusModel | null = null;
   #frame = 0;
@@ -203,7 +179,6 @@ export class CampusScene {
     container.append(this.#renderer.domElement, this.#labelRenderer.domElement);
 
     this.#reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-    this.#dark = window.matchMedia?.("(prefers-color-scheme: dark)") ?? null;
 
     this.#controls = new OrbitControls(this.#camera, this.#renderer.domElement);
     this.#controls.enableDamping = !this.#reduced;
@@ -841,7 +816,7 @@ export class CampusScene {
   }
 
   #applyTheme(force = false) {
-    const palette = this.#dark?.matches ? DARK : LIGHT;
+    const palette = DARK;
     if (palette === this.#palette && !force) return;
     this.#palette = palette;
     for (const [color, pick] of this.#themed) color.set(pick(palette));

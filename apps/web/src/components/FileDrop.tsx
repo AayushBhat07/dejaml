@@ -1,6 +1,6 @@
 import { useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 
-export function FileDrop({ onFile, disabled }: { onFile: (file: File) => void; disabled?: boolean }) {
+export function FileDrop({ onFile, disabled, compact = false }: { compact?: boolean; onFile: (file: File) => void; disabled?: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   const [active, setActive] = useState(false);
 
@@ -28,6 +28,7 @@ export function FileDrop({ onFile, disabled }: { onFile: (file: File) => void; d
       aria-disabled={disabled}
       aria-label="Choose a paper PDF"
       data-active={active}
+      data-compact={compact}
       onClick={open}
       onKeyDown={onKeyDown}
       onDragOver={(event) => {
@@ -37,8 +38,8 @@ export function FileDrop({ onFile, disabled }: { onFile: (file: File) => void; d
       onDragLeave={() => setActive(false)}
       onDrop={onDrop}
     >
-      <span className="dropzone-title">Drop the paper PDF here</span>
-      <span className="muted small">or click to choose a file</span>
+      <span className="dropzone-title">{compact ? "Choose a different paper" : "Drop the paper PDF here"}</span>
+      <span className="muted small">{compact ? "drop a PDF or click" : "or click to choose a file"}</span>
       <input
         ref={input}
         type="file"

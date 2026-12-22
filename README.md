@@ -106,10 +106,12 @@ point of the product and the reason for the tagline _Same claim. One more run._
    numbers are compared in code, and a **Supervisor** may only lower the verdict,
    never raise it. Every lab is destroyed and its absence verified on every path.
 
-The whole study streams live to the browser. A study opens on the **Research
-Campus**, a 3D view where each agent works in its own room (Reading Room, Repo
-Room, Planning Room, Disposable Lab, Verification Desk and Run Store), and a
-**Dashboard** button switches to classic panels.
+The whole study streams live to the browser. A study opens on the **Lab**, a
+line drawing of the disposable lab taken apart into its layers, which fill in,
+close and reopen as the real lab is built, run and destroyed. The **Campus**
+button opens the Research Campus, a 3D view where each agent works in its own
+room (Reading Room, Repo Room, Planning Room, Disposable Lab, Verification Desk
+and Run Store), and a **Dashboard** button switches to classic panels.
 
 ![The DéjàML Research Campus: a 3D campus showing each agent in its room, with the disposable lab running, live evidence stream and pipeline progress](docs/media/research-campus.png)
 
