@@ -61,7 +61,24 @@ export type OpenAICompatibleChatProviderOptions = Omit<ProviderHttpOptions, "fet
   netGuard?: NetGuardSeams;
   /** Fixed sampling settings sent with every request (for example temperature 0 and a seed on a local server). */
   sampling?: Sampling;
+  /**
+   * The request field that caps output. Default `max_completion_tokens`;
+   * Google's OpenAI-compatible Gemini endpoint documents `max_tokens`.
+   */
+  maxTokensField?: MaxTokensField;
+  /**
+   * Extra tokens added to the output cap for hidden thinking. Gemini counts
+   * thinking inside `max_tokens`, so without headroom a long thought can use
+   * the whole turn and leave no room for the tool call.
+   */
+  thinkingHeadroomTokens?: number;
+  /** Sent as `reasoning_effort` when set (Gemini: minimal, low, medium or high). */
+  reasoningEffort?: ReasoningEffort;
 };
+
+export type ReasoningEffort = "minimal" | "low" | "medium" | "high";
+
+export type MaxTokensField = "max_completion_tokens" | "max_tokens";
 
 /** Sampling settings an administrator fixes for an endpoint; unset fields are left to the server. */
 export type Sampling = { temperature?: number; seed?: number };
@@ -69,7 +86,13 @@ export type Sampling = { temperature?: number; seed?: number };
 // ---------------------------------------------------------------------------
 // Wire types (subset of the Chat Completions API)
 
-type OAToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
+type OAToolCall = {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+  /** Provider extension fields echoed back verbatim (Gemini: `{ google: { thought_signature } }`). */
+  extra_content?: Record<string, unknown>;
+};
 type OAMessage =
   | { role: "system"; content: string }
   | { role: "user"; content: string }
@@ -81,7 +104,9 @@ export type OpenAIRequestBody = {
   messages: OAMessage[];
   tools?: { type: "function"; function: { name: string; description: string; parameters: Record<string, unknown> } }[];
   tool_choice?: "auto";
-  max_completion_tokens: number;
+  max_completion_tokens?: number;
+  max_tokens?: number;
+  reasoning_effort?: ReasoningEffort;
   temperature?: number;
   seed?: number;
   stream?: true;
@@ -121,6 +146,7 @@ export function toOpenAIMessages(system: string, messages: ChatMessage[]): OAMes
           id: c.id,
           type: "function",
           function: { name: c.name, arguments: replayArguments(c) },
+          ...(c.extraContent !== undefined ? { extra_content: c.extraContent } : {}),
         }));
       }
       out.push(msg);
@@ -129,12 +155,20 @@ export function toOpenAIMessages(system: string, messages: ChatMessage[]): OAMes
   return out;
 }
 
-export function buildOpenAIRequestBody(request: ChatRequest, sampling: Sampling = {}): OpenAIRequestBody {
+export function buildOpenAIRequestBody(
+  request: ChatRequest,
+  sampling: Sampling = {},
+  maxTokensField: MaxTokensField = "max_completion_tokens",
+  thinking: { headroomTokens?: number; reasoningEffort?: ReasoningEffort } = {},
+): OpenAIRequestBody {
   const body: OpenAIRequestBody = {
     model: request.model,
     messages: toOpenAIMessages(request.system, request.messages),
-    max_completion_tokens: request.maxOutputTokens,
   };
+  const cap = request.maxOutputTokens + (thinking.headroomTokens ?? 0);
+  if (maxTokensField === "max_tokens") body.max_tokens = cap;
+  else body.max_completion_tokens = cap;
+  if (thinking.reasoningEffort !== undefined) body.reasoning_effort = thinking.reasoningEffort;
   if (sampling.temperature !== undefined) body.temperature = sampling.temperature;
   if (sampling.seed !== undefined) body.seed = sampling.seed;
   if (request.tools.length > 0) {
@@ -171,13 +205,20 @@ export function mapOpenAIFinishReason(reason: unknown): StopReason {
  * OpenAI reports `prompt_tokens` including cached tokens. `TokenUsage` keeps
  * the three input buckets disjoint (as Anthropic reports them), so
  * `inputTokens` here is `prompt_tokens - cached_tokens`.
+ *
+ * Gemini's OpenAI-compatible endpoint leaves thinking tokens out of
+ * `completion_tokens` but counts them in `total_tokens`, and bills them as
+ * output. So output is `total_tokens - prompt_tokens` whenever that is larger
+ * than `completion_tokens`; for OpenAI the two are equal and nothing changes.
  */
 function parseUsage(raw: unknown): TokenUsage {
   if (!isRecord(raw)) return { inputTokens: 0, outputTokens: 0 };
   const prompt = num(raw["prompt_tokens"]);
   const details = raw["prompt_tokens_details"];
   const cached = isRecord(details) ? num(details["cached_tokens"]) : 0;
-  const usage: TokenUsage = { inputTokens: Math.max(0, prompt - cached), outputTokens: num(raw["completion_tokens"]) };
+  const completion = num(raw["completion_tokens"]);
+  const total = num(raw["total_tokens"]);
+  const usage: TokenUsage = { inputTokens: Math.max(0, prompt - cached), outputTokens: Math.max(completion, total - prompt) };
   if (cached > 0) usage.cacheReadTokens = cached;
   const cost = raw["cost"];
   if (typeof cost === "number" && Number.isFinite(cost) && cost >= 0) usage.reportedCostUsd = cost;
@@ -195,7 +236,8 @@ function parseToolCalls(raw: unknown, label: string): ToolCall[] {
     const args = fn["arguments"];
     if (typeof id !== "string" || typeof name !== "string") throw malformed(label, `tool_calls[${i}] missing id or name`);
     const rawInput = typeof args === "string" ? args : args === undefined ? "" : JSON.stringify(args);
-    return { id, name, input: parseToolInput(rawInput), rawInput };
+    const extra = tc["extra_content"];
+    return { id, name, input: parseToolInput(rawInput), rawInput, ...(isRecord(extra) ? { extraContent: extra } : {}) };
   });
 }
 
@@ -216,6 +258,8 @@ class OpenAIWireProvider implements ChatProvider {
   readonly #prices: Readonly<Record<string, ModelPrice>>;
   readonly #label: string;
   readonly #sampling: Sampling;
+  readonly #maxTokensField: MaxTokensField;
+  readonly #thinking: { headroomTokens?: number; reasoningEffort?: ReasoningEffort };
 
   constructor(
     kind: WireKind,
@@ -226,9 +270,13 @@ class OpenAIWireProvider implements ChatProvider {
     options: ProviderHttpOptions,
     endpoint: { access: EndpointAccess; allowHttp: boolean; seams?: NetGuardSeams | undefined },
     sampling: Sampling = {},
+    maxTokensField: MaxTokensField = "max_completion_tokens",
+    thinking: { headroomTokens?: number; reasoningEffort?: ReasoningEffort } = {},
   ) {
     this.kind = kind;
     this.#sampling = { ...sampling };
+    this.#maxTokensField = maxTokensField;
+    this.#thinking = { ...thinking };
     this.id = id;
     this.#label = label;
     this.#baseUrl = baseUrl.replace(/\/+$/, "");
@@ -265,7 +313,7 @@ class OpenAIWireProvider implements ChatProvider {
 
   async chat(request: ChatRequest): Promise<ChatResponse> {
     assertModelAllowed(this.#models, request.model, this.#label);
-    const body = JSON.stringify(buildOpenAIRequestBody(request, this.#sampling));
+    const body = JSON.stringify(buildOpenAIRequestBody(request, this.#sampling, this.#maxTokensField, this.#thinking));
     const url = `${this.#baseUrl}/chat/completions`;
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (request.stream) headers["Accept"] = "text/event-stream";
@@ -344,7 +392,7 @@ class OpenAIWireProvider implements ChatProvider {
     let finish: unknown = null;
     let usage: TokenUsage = { inputTokens: 0, outputTokens: 0 };
     let done = false;
-    const calls = new Map<number, { id: string; name: string; args: string }>();
+    const calls = new Map<number, { id: string; name: string; args: string; extra?: Record<string, unknown> }>();
 
     {
       for await (const ev of readSse(res.body, ctx.signal, { maxBytes: this.#maxBytes, providerLabel: this.#label })) {
@@ -395,6 +443,7 @@ class OpenAIWireProvider implements ChatProvider {
                 calls.set(index, entry);
               }
               if (typeof tc["id"] === "string" && tc["id"] !== "") entry.id = tc["id"];
+              if (isRecord(tc["extra_content"])) entry.extra = tc["extra_content"];
               const fn = tc["function"];
               if (isRecord(fn)) {
                 if (typeof fn["name"] === "string" && fn["name"] !== "") entry.name = fn["name"];
@@ -413,7 +462,13 @@ class OpenAIWireProvider implements ChatProvider {
       .sort(([a], [b]) => a - b)
       .map(([index, c]) => {
         if (c.id === "" || c.name === "") throw malformed(this.#label, `streamed tool call ${index} missing id or name`);
-        return { id: c.id, name: c.name, input: parseToolInput(c.args), rawInput: c.args };
+        return {
+          id: c.id,
+          name: c.name,
+          input: parseToolInput(c.args),
+          rawInput: c.args,
+          ...(c.extra !== undefined ? { extraContent: c.extra } : {}),
+        };
       });
     let stopReason = mapOpenAIFinishReason(finish);
     let finalText: string | null = sawText ? text : null;
@@ -459,7 +514,14 @@ export class OpenAICompatibleChatProvider extends OpenAIWireProvider {
       }
       throw err;
     }
-    const { fetchImpl: _ignored, sampling, ...http } = options as OpenAICompatibleChatProviderOptions & { fetchImpl?: unknown };
+    const {
+      fetchImpl: _ignored,
+      sampling,
+      maxTokensField,
+      thinkingHeadroomTokens,
+      reasoningEffort,
+      ...http
+    } = options as OpenAICompatibleChatProviderOptions & { fetchImpl?: unknown };
     super(
       "openai_compatible",
       options.id ?? "custom",
@@ -469,6 +531,11 @@ export class OpenAICompatibleChatProvider extends OpenAIWireProvider {
       http,
       { access, allowHttp, seams: options.netGuard },
       sampling,
+      maxTokensField,
+      {
+        ...(thinkingHeadroomTokens !== undefined ? { headroomTokens: thinkingHeadroomTokens } : {}),
+        ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+      },
     );
   }
 }
