@@ -38,6 +38,9 @@ in [docs/phases/](docs/phases/).
 - A study restarted during its review threw away the finished lab work and then
   failed. It now keeps the measurement, the exported artifacts, the re-plan
   guidance and the earlier edits.
+- Agents and labs no longer get the repository's `.git` directory. It still held
+  the notebook outputs removed from their copy, and its index made a restarted
+  study fail with a changed observation.
 - The blinding check no longer fails a sighted or decoy study only because it
   ended before the reveal.
 - A web test that compared two renders of the live clock could fail when the
