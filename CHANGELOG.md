@@ -41,6 +41,8 @@ in [docs/phases/](docs/phases/).
 - Agents and labs no longer get the repository's `.git` directory. It still held
   the notebook outputs removed from their copy, and its index made a restarted
   study fail with a changed observation.
+- The service could not start again after a crash during a study with a
+  downloaded dataset, because the dataset folder is read-only.
 - The blinding check no longer fails a sighted or decoy study only because it
   ended before the reveal.
 - A web test that compared two renders of the live clock could fail when the

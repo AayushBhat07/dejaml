@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
 import { readdir, rm, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { resolve } from "node:path";
 import { promisify } from "node:util";
 
+import { cleanupDataset } from "@dejaml/net-guard";
 import { cleanupAcquiredRepository } from "@dejaml/repository-intake";
 
 import { finishLab } from "./engineer-lab.js";
@@ -33,8 +34,10 @@ export async function removeStaleStudyDirs(workRoot: string): Promise<number> {
   let removed = 0;
   for (const name of await readdir(workRoot).catch(() => [] as string[])) {
     if (name.startsWith("study-")) {
-      await rm(join(workRoot, name), { recursive: true, force: true });
-      removed += 1;
+      // Datasets are sealed read-only, which a plain rm refuses. A leftover must never stop the service from starting.
+      const receipt = await cleanupDataset(resolve(workRoot, name));
+      if (receipt.removed) removed += 1;
+      else console.error(`could not remove ${name}: ${receipt.errors.join("; ")}`);
     }
   }
   return removed;
