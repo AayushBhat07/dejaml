@@ -10,7 +10,7 @@ import { executionContract } from "./blinding.js";
 import { isOpenLab } from "./condition.js";
 
 import { type CommandRecord, type EngineerLab, LAB_LAYOUT, type OfficialEdits, PreparationFailure, type StudyContext } from "./context.js";
-import { DiagnosisSchema, INSTRUCTIONS, RESULT_DESCRIPTIONS, ROLE_GRANTS, ROLE_LIMITS } from "./roles.js";
+import { DiagnosisSchema } from "./roles.js";
 import { failed, MAX_READ_BYTES, MAX_SEARCH_MATCHES, ok, RelativePathInput, tail } from "./tool-helpers.js";
 
 /**
@@ -88,6 +88,8 @@ export async function runInLab(
     cwd,
     exitCode: outcome.exitCode,
     timedOut: outcome.timedOut,
+    startedAt: outcome.startedAt,
+    endedAt: outcome.endedAt,
     durationMs: Math.max(0, Math.round(outcome.durationMs)),
     stdoutSha256: sha256(outcome.stdout.text),
     stderrSha256: sha256(outcome.stderr.text),
@@ -627,15 +629,13 @@ export function labTools(ctx: StudyContext): ToolDefinition[] {
       input: z.object({ question: z.string().min(1).max(2_000), receiptIds: z.array(z.string().max(100)).max(10).default([]) }),
       async run(input, context) {
         const lab = ownLab(context);
-        const record = ctx.store.ledger.getAgent(context.agentId);
         const count = ctx.store.ledger.listAgents(ctx.runId).filter((item) => item.parentId === context.agentId).length;
         if (count >= 2) throw new ToolDenied("two Debuggers already helped with this lab; finish with what you know");
-        const helper = await ctx.runtime.startAgent({
-          runId: ctx.runId,
-          role: "debugger",
+        const helper = await ctx.launch("debugger", {
+          stage: "executing",
+          idSalt: context.agentId,
           parentAgentId: context.agentId,
           label: `${lab.label}-debugger-${count + 1}`,
-          instructions: INSTRUCTIONS.debugger,
           objective: `Diagnose this failure in ${lab.label}'s lab: ${input.question}`,
           inputs: {
             question: input.question,
@@ -646,10 +646,7 @@ export function labTools(ctx: StudyContext): ToolDefinition[] {
             contract: ctx.contract ? executionContract(ctx.contract) : null,
             hint: "Read command_receipt entries with key equal to boardKey and lab_logs for full output; the lab is at /workspace/case.",
           },
-          grants: [...ROLE_GRANTS.debugger],
-          limits: ROLE_LIMITS.debugger,
-          result: { schema: DiagnosisSchema, description: RESULT_DESCRIPTIONS.debugger },
-          provider: { id: record.provider, model: record.model },
+          schema: DiagnosisSchema,
         });
         const outcome = await helper.done;
         if (outcome.status !== "completed" || !outcome.result) {

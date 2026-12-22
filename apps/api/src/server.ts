@@ -16,7 +16,7 @@ import { MAX_PDF_BYTES } from "@dejaml/paper-intake";
 import { canonicalizeGithubRepositoryUrl } from "@dejaml/repository-intake";
 import type { StructuredModelClient } from "@dejaml/research-runtime";
 
-import { InProcessJobDispatcher, type JobDispatcher } from "./boundaries.js";
+import { InProcessJobDispatcher, type JobDispatcher, logUnexpected } from "./boundaries.js";
 import { runStudy, type PipelineDependencies, type StudyReport } from "./pipeline.js";
 import type { RunnabilityChecker } from "./runnability/check.js";
 import { ChatStructuredClient } from "./structured.js";
@@ -288,7 +288,7 @@ export function createApiServer(options: ApiOptions): ApiServer {
     if (busy) throw new HttpError(409, "Another study is still running. Try again when it finishes.");
     const upload = await readUpload(request);
     const selection = parseSelection(upload, options.providers, request);
-    const condition = parseCondition(upload, options.researchConditions === true);
+    const condition = parseCondition(upload, options.researchConditions === true && options.multiAgent?.enabled === true);
     const rawRepository = upload.field("repositoryUrl");
     let repositoryUrl: string | undefined;
     if (rawRepository) {
@@ -545,11 +545,15 @@ export function createApiServer(options: ApiOptions): ApiServer {
   const server = createServer((request, response) => {
     handle(request, response).catch((error: unknown) => {
       if (response.headersSent) {
+        logUnexpected("response interrupted", error);
         response.end();
         return;
       }
       if (error instanceof HttpError) sendJson(response, error.status, { error: error.message });
-      else sendJson(response, 500, { error: "Internal server error." });
+      else {
+        logUnexpected(`${request.method ?? ""} ${(request.url ?? "").split("?")[0]}`, error);
+        sendJson(response, 500, { error: "Internal server error." });
+      }
     });
   });
 
@@ -578,28 +582,24 @@ export function createApiServer(options: ApiOptions): ApiServer {
     const model = options.structuredModel
       ? options.structuredModel(provider, inputs.provider.model)
       : new ChatStructuredClient(provider, inputs.provider.model);
-    try {
-      const report = await runStudy(
-        {
-          runId,
-          fileName: inputs.paperDocument.file.originalName,
-          data: new Uint8Array(),
-          signal,
-          modelSource: "server",
-          agents: { provider, selection: inputs.provider },
-          resume: {
-            paper: inputs.paperDocument,
-            candidates: inputs.candidates,
-            target: inputs.reviewedTarget ?? null,
-            condition: inputs.condition ?? null,
-          },
+    const report = await runStudy(
+      {
+        runId,
+        fileName: inputs.paperDocument.file.originalName,
+        data: new Uint8Array(),
+        signal,
+        modelSource: "server",
+        agents: { provider, selection: inputs.provider },
+        resume: {
+          paper: inputs.paperDocument,
+          candidates: inputs.candidates,
+          target: inputs.reviewedTarget ?? null,
+          condition: inputs.condition ?? null,
         },
-        { ...options, model },
-      );
-      reports.set(runId, report);
-    } catch {
-      // runStudy records its own failure.
-    }
+      },
+      { ...options, model },
+    );
+    reports.set(runId, report);
   };
 
   return {

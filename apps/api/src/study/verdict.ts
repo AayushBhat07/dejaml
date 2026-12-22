@@ -17,6 +17,8 @@ export type OfficialRun = {
   cwd: string;
   exitCode: number | null;
   timedOut: boolean;
+  startedAt: string;
+  endedAt: string;
   durationMs: number;
   stdoutSha256: string;
 };
