@@ -1,0 +1,91 @@
+import { launch } from "../agents.js";
+import { recordComparison, reveal } from "../blinding-session.js";
+import { INTERVAL_RULE } from "../blinding.js";
+import { type SupervisorVerdict, SupervisorVerdictSchema } from "../roles.js";
+import { runStage, skipThrough } from "../stage-runner.js";
+import type { DecideStageOutput, Study, StudyConclusion } from "../state.js";
+import { applySupervisor, decideStatus, type RevealedComparison, type StatusDecision } from "../verdict.js";
+
+/** Reveals the target, compares by code, and lets the Supervisor only lower the status. */
+export async function concludeStudy(study: Study): Promise<StudyConclusion> {
+  const { board, stopReasons, policyViolations } = study;
+  await skipThrough(study, "deciding", stopReasons[0] ?? policyViolations[0] ?? "not needed");
+  const out = await runStage<DecideStageOutput>(study, "deciding", async () => {
+    reveal(study);
+    const computed = decide(study, false);
+    recordComparison(study, computed);
+    let proposal: SupervisorVerdict | null = null;
+    const handle = await launch(study, "supervisor", {
+      stage: "deciding",
+      label: "supervisor-verdict",
+      objective: "Propose the final status the evidence supports.",
+      inputs: { resultKind: "verdict", computedStatus: computed.status, reasons: computed.reasons },
+      schema: SupervisorVerdictSchema,
+    });
+    const outcome = await handle.done;
+    if (outcome.status === "completed" && outcome.result) proposal = outcome.result;
+    const applied = applySupervisor(computed.status, proposal?.proposedStatus ?? null);
+    const reasons = [...computed.reasons];
+    if (applied.overridden) reasons.push(`the Supervisor made the result more cautious: ${proposal!.rationale.slice(0, 500)}`);
+    board.post({
+      kind: "status_decision",
+      authorAgentId: null,
+      authorRole: "system",
+      payload: { status: applied.status, computedStatus: computed.status, reasons, supervisorProposal: proposal },
+    });
+    return {
+      status: applied.status,
+      computedStatus: computed.status,
+      reasons,
+      supervisor: proposal ? { proposedStatus: proposal.proposedStatus, rationale: proposal.rationale, applied: applied.overridden } : null,
+    };
+  });
+  if (!study.revealed) reveal(study);
+  return {
+    decision: { ...decide(study, false), reasons: out.reasons },
+    finalStatus: out.status,
+    supervisor: out.supervisor,
+  };
+}
+
+export function decide(study: Study, isCancelled: boolean): StatusDecision {
+  const { target, ctx, stopReasons, policyViolations } = study;
+  const engineers = study.execOut?.engineers ?? [];
+  let comparisonTarget: RevealedComparison | null = study.revealed
+    ? {
+        reportedValue: study.revealed.reportedValue,
+        tolerance: study.revealed.tolerance,
+        interval: study.revealed.comparisonRule === INTERVAL_RULE,
+      }
+    : null;
+  const extra: string[] = [];
+  if (
+    study.revealed &&
+    ctx.contract &&
+    (ctx.contract.reportedValue !== study.revealed.reportedValue || ctx.contract.metric.unit !== study.revealed.metric.unit)
+  ) {
+    // The approved claim must be the sealed one; otherwise nothing is compared.
+    extra.push("the approved claim is not the sealed target");
+    comparisonTarget = null;
+  }
+  const decision = decideStatus({
+    cancelled: isCancelled,
+    failure: study.infrastructureFailure,
+    policyViolations,
+    stopReasons: [...stopReasons, ...extra],
+    contract: ctx.contract,
+    revealed: comparisonTarget,
+    adapter: Boolean(study.planOut?.plan?.adapter),
+    outcomes: engineers,
+    engineersLaunched: engineers.length,
+  });
+  // A reviewed target states the most favourable status its evidence can honestly support.
+  if (target?.maximumVerdict === "partially_reproduced" && decision.status === "reproduced") {
+    return {
+      ...decision,
+      status: "partially_reproduced",
+      reasons: [...decision.reasons, `the reviewed target ${target.caseId} allows at most partially reproduced`],
+    };
+  }
+  return decision;
+}

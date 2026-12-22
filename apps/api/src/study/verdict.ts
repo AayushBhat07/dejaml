@@ -1,5 +1,4 @@
 import type { ClaimContract, ResultStatus, RunStatus, TerminalStudyStage } from "@dejaml/contracts";
-import { type Consensus, findConsensus } from "@dejaml/research-runtime";
 
 import { acceptanceBound, type RunSpread, runSpread, SPREAD_CAP_TOLERANCES, spreadTooWide } from "./interval.js";
 import type { ParsedMetric } from "./metric.js";
@@ -272,4 +271,44 @@ export function runStatusFor(status: ResultStatus): Extract<RunStatus, "complete
     default:
       return "inconclusive";
   }
+}
+
+type ReplicaValue = { agentName: string; value: number };
+
+export type Consensus = {
+  status: "agreed" | "disagreed" | "insufficient";
+  /** Replicas whose values fall within the tolerance of each other. */
+  agreeing: string[];
+  values: ReplicaValue[];
+  spread: number | null;
+  tolerance: number;
+  required: number;
+  /** The replica whose value is the median of the agreeing group. */
+  representative: string | null;
+};
+
+/**
+ * Finds the largest group of replica values that lie within `tolerance` of
+ * each other. At least `required` replicas must agree for a verdict.
+ */
+export function findConsensus(values: ReplicaValue[], tolerance: number, required: number): Consensus {
+  const sorted = [...values].sort((left, right) => left.value - right.value);
+  let best: ReplicaValue[] = [];
+  for (let start = 0; start < sorted.length; start += 1) {
+    let end = start;
+    while (end + 1 < sorted.length && sorted[end + 1]!.value - sorted[start]!.value <= tolerance + 1e-9) end += 1;
+    const group = sorted.slice(start, end + 1);
+    if (group.length > best.length) best = group;
+  }
+  const spread = sorted.length > 0 ? sorted.at(-1)!.value - sorted[0]!.value : null;
+  const agreed = best.length >= required;
+  return {
+    status: values.length < required ? "insufficient" : agreed ? "agreed" : "disagreed",
+    agreeing: agreed ? best.map((item) => item.agentName) : [],
+    values,
+    spread: spread === null ? null : Math.round(spread * 1e6) / 1e6,
+    tolerance,
+    required,
+    representative: agreed ? best[Math.floor((best.length - 1) / 2)]!.agentName : null,
+  };
 }

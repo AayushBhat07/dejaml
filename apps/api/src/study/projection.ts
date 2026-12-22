@@ -15,6 +15,7 @@ import { findValue, type SealedTarget, withholdValue } from "./blinding.js";
  *   Markdown cells) has every form of the sealed value withheld.
  * - Code, data, and configuration are copied byte for byte: scientific inputs
  *   are never altered.
+ * - The `.git` directory is left out.
  *
  * The original checkout keeps its manifest hash; the projection records its
  * own, so the report shows exactly what the agents and labs saw.
@@ -82,6 +83,8 @@ export async function projectRepository(input: { sourceDir: string; destinationD
   const walk = async (dir: string): Promise<void> => {
     const items = (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
     for (const item of items) {
+      // Git's history still holds the removed notebook outputs, and its index differs in every clone.
+      if (dir === sourceDir && item.name === ".git") continue;
       const from = join(dir, item.name);
       const rel = relative(sourceDir, from).split(sep).join("/");
       const to = join(destinationDir, rel);

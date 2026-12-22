@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 
 import { PrepError } from "./errors.js";
+import { normalizePackageName } from "./requirements.js";
 
 /**
  * Commands the offline lab runs (`--network none`, image without pip) to
@@ -75,10 +76,6 @@ export type InstallationReceipt = {
   unexpected: string[];
 };
 
-function normalized(name: string): string {
-  return name.toLowerCase().replace(/[-_.]+/gu, "-");
-}
-
 /**
  * Compare what the offline lab reports (`inspectEnvironmentCommand`) with the
  * manifest: the interpreter must be the platform's Python minor version and
@@ -88,12 +85,12 @@ export function installationReceipt(
   manifest: { platform: { python: { version: string } }; packages: { name: string; version: string; sha256: string }[] },
   environment: InstalledEnvironment,
 ): InstallationReceipt {
-  const installed = new Map(environment.distributions.map((item) => [normalized(item.name), item.version]));
+  const installed = new Map(environment.distributions.map((item) => [normalizePackageName(item.name), item.version]));
   const packages = manifest.packages.map((pkg) => {
-    const version = installed.get(normalized(pkg.name)) ?? null;
+    const version = installed.get(normalizePackageName(pkg.name)) ?? null;
     return { name: pkg.name, expected: pkg.version, installed: version, sha256: pkg.sha256, matches: version === pkg.version };
   });
-  const locked = new Set(manifest.packages.map((pkg) => normalized(pkg.name)));
+  const locked = new Set(manifest.packages.map((pkg) => normalizePackageName(pkg.name)));
   const unexpected = [...installed.keys()].filter((name) => !locked.has(name)).sort();
   const expected = manifest.platform.python.version;
   const actual = environment.python;

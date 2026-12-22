@@ -1,3 +1,7 @@
+export * from "./types.js";
+export { forbiddenMountReason } from "./mount-rules.js";
+export { isCredentialEnvKey } from "./command-rules.js";
+export { IMAGE_LABEL, LAB_ENV_ALLOWLIST, LAB_LABEL, PLATFORM_LABEL, RUN_LABEL } from "./container.js";
 export * from "./manager.js";
 export * from "./runtime.js";
 export * from "./spec.js";

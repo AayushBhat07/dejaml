@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import type { ExperimentPlan } from "@dejaml/contracts";
+import type { ExperimentPlan, RunEventType } from "@dejaml/contracts";
 import type { AttemptOutcome, LabManager, LabSpec } from "@dejaml/lab-manager";
 import type { RunStore } from "@dejaml/run-store";
 
@@ -47,7 +47,7 @@ export async function runLabAgent(input: {
     resourceBudget: input.plan.resources,
   } as Record<string, unknown>;
 
-  const event = (type: string, summary: string, payload: Record<string, unknown> = {}): void => {
+  const event = (type: RunEventType, summary: string, payload: Record<string, unknown> = {}): void => {
     input.store.appendEvent({
       runId: input.runId,
       actor: "lab_engineer",

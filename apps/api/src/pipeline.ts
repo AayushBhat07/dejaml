@@ -13,6 +13,7 @@ import type {
   RepositoryAcquisition,
   RepositoryCandidate,
   RunEvent,
+  RunEventType,
   RunStatus,
 } from "@dejaml/contracts";
 import type { ChatProvider, RunTape } from "@dejaml/agent-runtime";
@@ -173,7 +174,7 @@ export async function runStudy(
   // The administrator's audit copy of a blinded study (see finalize); never served without the admin token.
   let auditStudy = null as MultiAgentResult["auditReport"] | null;
   const event = (
-    type: string,
+    type: RunEventType,
     status: RunEvent["status"],
     summary: string,
     publicPayload: Record<string, unknown> = {},

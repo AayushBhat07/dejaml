@@ -5,7 +5,7 @@ import {
   type Assessment,
   type Attempt,
   type Metric,
-  type RunEvent,
+  type RunEventInput,
 } from "@dejaml/contracts";
 
 import {
@@ -18,7 +18,7 @@ import {
   VerificationPlanSchema,
 } from "./extract.js";
 
-export type VerifierEventInput = Omit<RunEvent, "id" | "sequence" | "timestamp">;
+export type VerifierEventInput = RunEventInput;
 export type VerifierEventSink = (event: VerifierEventInput) => unknown;
 
 type Check = Assessment["checks"][number];

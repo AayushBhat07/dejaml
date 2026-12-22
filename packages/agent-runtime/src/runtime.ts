@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import type { RunEventType } from "@dejaml/contracts";
 import type { AgentRecord, AgentUsage, RunStore } from "@dejaml/run-store";
 import { z } from "zod";
 
@@ -711,7 +712,7 @@ export class BoundedAgentRuntime implements AgentRuntime {
 
   #runEvent(
     record: AgentRecord,
-    type: string,
+    type: RunEventType,
     status: "started" | "progress" | "completed" | "warning" | "failed",
     summary: string,
     payload: Record<string, unknown>,

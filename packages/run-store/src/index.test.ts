@@ -49,7 +49,7 @@ describe("RunStore", () => {
     const event = store.appendEvent({
       runId: "run_live",
       actor: "lead_researcher",
-      type: "plan_started",
+      type: "stage_started",
       status: "started",
       summary: "Reconciling paper and code evidence",
       evidence: [],

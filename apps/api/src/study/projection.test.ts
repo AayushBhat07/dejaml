@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -65,10 +65,14 @@ describe("execution projection", () => {
     expect(projection.sha256).toMatch(/^[a-f0-9]{64}$/u);
   });
 
-  it("is deterministic, so a resumed study recomputes the same projection hash", async () => {
+  it("is deterministic, so a resumed study recomputes the same projection hash from a fresh clone", async () => {
+    await mkdir(join(dir, "repo/.git"));
+    await writeFile(join(dir, "repo/.git/index"), "first clone");
     const first = await projectRepository({ sourceDir: join(dir, "repo"), destinationDir: join(dir, "p1"), sealed });
+    await writeFile(join(dir, "repo/.git/index"), "second clone");
     const second = await projectRepository({ sourceDir: join(dir, "repo"), destinationDir: join(dir, "p2"), sealed });
     expect(second.sha256).toBe(first.sha256);
+    expect(await readdir(join(dir, "p2"))).not.toContain(".git");
   });
 
   it("strips outputs even before a value is sealed", async () => {

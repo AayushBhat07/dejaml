@@ -8,10 +8,12 @@ import { buildPlatformSpec, platformCacheKey, type PlatformSpec } from "@dejaml/
 import type { ContainerRuntime, RuntimeCommandOptions, RuntimeCommandResult } from "@dejaml/lab-manager";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { DependencyPreparer, PREP_USER, selectPrepIdentity, type PythonResolution } from "./downloader.js";
+import { DependencyPreparer } from "./downloader.js";
 import { PrepError } from "./errors.js";
+import { PREP_USER, selectPrepIdentity } from "./identity.js";
 import { pipEntryCode } from "./pip-entry.js";
 import { DEFAULT_PREP_IMAGES, parsePrepPolicy, type PrepPolicyInput } from "./policy.js";
+import type { PythonResolution } from "./prep-types.js";
 
 const DIGEST_313 = "sha256:7c61056e61ac89e852de05f3dc6fa51a6dd2181797bceed46aa725dd7cb2cd3b";
 const DIGEST_311 = "sha256:e41613d42d4891e4930f79523f93f81bbc7632584ec65e36ab055f41a800b41e";

@@ -22,7 +22,7 @@ the orchestrator.
 
 The API process never needs the Docker socket: every Docker call is behind
 `LabWorker`, `DependencyPort` and `LabImagePort`, which run on lab hosts. The
-local leak check in `study.ts` (a `docker ps` after cleanup) moves to the lab
+local leak check in `cleanup.ts` (a `docker ps` after cleanup) moves to the lab
 worker with them.
 
 ## IAM boundaries

@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { RunEventSchema } from "@dejaml/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { forbiddenMountReason, isCredentialEnvKey, LabManager, type LabEventInput } from "./manager.js";
+import { isCredentialEnvKey } from "./command-rules.js";
+import { LabManager } from "./manager.js";
+import { forbiddenMountReason } from "./mount-rules.js";
+import type { LabEventInput } from "./types.js";
 import { DockerCliRuntime, type ContainerRuntime, type RuntimeCommandOptions, type RuntimeCommandResult } from "./runtime.js";
 import { DEFAULT_LAB_LIMITS, DEFAULT_LAB_TMPFS_MB, type LabSpec } from "./spec.js";
 

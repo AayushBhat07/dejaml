@@ -23,8 +23,8 @@ export const MAX_URL_LENGTH = 4096;
 const DEFAULT_PORTS: readonly number[] = [443];
 const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 // eslint-disable-next-line no-control-regex -- rejects control characters
-const FORBIDDEN_RAW = /[\s\u0000-\u001f\u007f\\]/u;
-const SOCKET_SCHEMES = /^[a-z][a-z0-9+.-]*\+unix:|^unix:/i;
+export const FORBIDDEN_RAW = /[\s\u0000-\u001f\u007f\\]/u;
+export const SOCKET_SCHEMES = /^[a-z][a-z0-9+.-]*\+unix:|^unix:/i;
 
 /** Lowercase hostname is syntactically a plain multi-label DNS name. */
 export function isPlainDnsName(host: string): boolean {
@@ -46,24 +46,21 @@ export function hostMatchesAllowlist(host: string, allowedHosts: readonly string
   });
 }
 
-function rawAuthorityHost(raw: string): string | null {
+/** The host as written, before WHATWG rewrites forms like `0x7f.1`. */
+export function rawAuthorityHost(raw: string): string | null {
   const start = raw.indexOf("//");
-  if (start === -1) {
-    return null;
-  }
+  if (start === -1) return null;
   const rest = raw.slice(start + 2);
   const end = rest.search(/[/?#]/);
   let authority = end === -1 ? rest : rest.slice(0, end);
   const at = authority.lastIndexOf("@");
-  if (at !== -1) {
-    authority = authority.slice(at + 1);
-  }
+  if (at !== -1) authority = authority.slice(at + 1);
   if (authority.startsWith("[")) {
     const close = authority.indexOf("]");
-    return close === -1 ? authority : authority.slice(0, close + 1);
+    return (close === -1 ? authority : authority.slice(0, close + 1)).toLowerCase();
   }
   const colon = authority.indexOf(":");
-  return colon === -1 ? authority : authority.slice(0, colon);
+  return (colon === -1 ? authority : authority.slice(0, colon)).toLowerCase();
 }
 
 function rejectIpLike(host: string): void {

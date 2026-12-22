@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
-import { type RunEvent, type RunStatus, RunEventSchema, RunStatusSchema } from "@dejaml/contracts";
+import { type RunEvent, type RunEventInput, type RunStatus, RunEventSchema, RunStatusSchema } from "@dejaml/contracts";
 
 import { BlindingLedger } from "./blinding.js";
 import { AgentLedger } from "./ledger.js";
@@ -12,7 +12,7 @@ export * from "./blinding.js";
 export * from "./ledger.js";
 export * from "./stages.js";
 
-type AppendEventInput = Omit<RunEvent, "id" | "sequence" | "timestamp"> & {
+type AppendEventInput = RunEventInput & {
   id?: string;
   timestamp?: string;
 };

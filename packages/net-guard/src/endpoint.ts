@@ -5,7 +5,8 @@ import type { Socket } from "node:net";
 import { type AddressPolicy, createPinnedLookup, defaultResolver, type ResolvedAddress, type Resolver, resolvePublic } from "./dns.js";
 import { NetGuardError } from "./errors.js";
 import { classifyAddress, isBlockedHostname, looksLikeIpv4Variant, parseIpLiteral } from "./ip.js";
-import { isPlainDnsName, MAX_URL_LENGTH } from "./url-policy.js";
+import { abortable, parseContentLength, sameAddress, toNetGuardError } from "./request.js";
+import { FORBIDDEN_RAW, isPlainDnsName, MAX_URL_LENGTH, rawAuthorityHost, SOCKET_SCHEMES } from "./url-policy.js";
 
 /**
  * Guarded HTTP client for administrator-configured API endpoints (model
@@ -69,9 +70,6 @@ export interface GuardedFetchOptions {
 /** A `fetch`-shaped function; only string bodies and byte arrays are supported. */
 export type GuardedFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
-// eslint-disable-next-line no-control-regex -- rejects control characters
-const FORBIDDEN_RAW = /[\s\u0000-\u001f\u007f\\]/u;
-const SOCKET_SCHEMES = /^[a-z][a-z0-9+.-]*\+unix:|^unix:/i;
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const LOOPBACK_NAMES = /^(?:localhost|[a-z0-9-]+\.localhost)$/;
 // Refused at every access level, whatever DNS says.
@@ -171,22 +169,6 @@ export function validateEndpointUrl(raw: string, policy: Pick<EndpointPolicy, "a
   return url;
 }
 
-function rawAuthorityHost(raw: string): string | null {
-  const start = raw.indexOf("//");
-  if (start === -1) return null;
-  const rest = raw.slice(start + 2);
-  const end = rest.search(/[/?#]/);
-  let authority = end === -1 ? rest : rest.slice(0, end);
-  const at = authority.lastIndexOf("@");
-  if (at !== -1) authority = authority.slice(at + 1);
-  if (authority.startsWith("[")) {
-    const close = authority.indexOf("]");
-    return (close === -1 ? authority : authority.slice(0, close + 1)).toLowerCase();
-  }
-  const colon = authority.indexOf(":");
-  return (colon === -1 ? authority : authority.slice(0, colon)).toLowerCase();
-}
-
 function assertEndpointPolicy(policy: EndpointPolicy): void {
   const positiveInt = (value: unknown): boolean => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
   if (
@@ -200,37 +182,12 @@ function assertEndpointPolicy(policy: EndpointPolicy): void {
   }
 }
 
-function sameAddress(left: string | undefined, right: string): boolean {
-  if (left === undefined) return false;
-  const a = parseIpLiteral(left);
-  const b = parseIpLiteral(right);
-  return a !== null && b !== null && a.family === b.family && Buffer.compare(a.bytes, b.bytes) === 0;
-}
-
-const TLS_ERROR_CODES = /^(?:ERR_TLS_|ERR_SSL_|CERT_|UNABLE_TO_|DEPTH_ZERO_|SELF_SIGNED_|ERR_OSSL_)/;
-
-function toNetGuardError(error: unknown, signal: AbortSignal): NetGuardError {
-  if (signal.aborted && signal.reason instanceof NetGuardError) return signal.reason;
-  if (error instanceof NetGuardError) return error;
-  const code = (error as NodeJS.ErrnoException | undefined)?.code ?? "";
-  if (TLS_ERROR_CODES.test(code)) {
-    return new NetGuardError("tls_failed", `TLS verification failed (${code})`, { cause: error });
-  }
-  return new NetGuardError("request_failed", `Request failed${code ? ` (${code})` : ""}`, { cause: error });
-}
-
 function requestBody(body: RequestInit["body"]): Buffer | null {
   if (body === undefined || body === null) return null;
   if (typeof body === "string") return Buffer.from(body, "utf8");
   if (body instanceof Uint8Array) return Buffer.from(body.buffer, body.byteOffset, body.byteLength);
   if (body instanceof ArrayBuffer) return Buffer.from(body);
   throw new NetGuardError("invalid_policy", "Only string or byte request bodies are supported");
-}
-
-function parseContentLength(value: string | undefined): number | null {
-  if (value === undefined) return null;
-  if (!/^\d{1,16}$/.test(value.trim())) throw new NetGuardError("request_failed", "Response has a malformed content-length");
-  return Number(value.trim());
 }
 
 /**
@@ -401,24 +358,6 @@ export function createGuardedFetch(options: GuardedFetchOptions): GuardedFetch {
       signal.removeEventListener("abort", destroyAll);
     }
   };
-}
-
-function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(signal.reason);
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = (): void => reject(signal.reason);
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (error: unknown) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(error);
-      },
-    );
-  });
 }
 
 /** Adapts a Node response to a web stream that errors once `maxBytes` is exceeded. */

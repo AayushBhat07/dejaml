@@ -476,5 +476,6 @@ export type Attempt = z.infer<typeof AttemptSchema>;
 export type Metric = z.infer<typeof MetricSchema>;
 export type Assessment = z.infer<typeof AssessmentSchema>;
 
+export * from "./events.js";
 export * from "./platform.js";
 export * from "./study.js";

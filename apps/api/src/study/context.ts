@@ -7,9 +7,10 @@ import type {
   RepositoryCandidate,
   ResourceBudgetSchema,
   RunEvent,
+  RunEventType,
   WorkStage,
 } from "@dejaml/contracts";
-import type { AgentOutcome, AgentRole, BoundedAgentRuntime } from "@dejaml/agent-runtime";
+import type { AgentOutcome, AgentRole, EvidenceBoard } from "@dejaml/agent-runtime";
 import type { ArtifactSummary, LabWorker } from "@dejaml/lab-manager";
 import type { FetchPolicy } from "@dejaml/net-guard";
 import type { acquireGithubRepository, RepositoryReceipt } from "@dejaml/repository-intake";
@@ -245,7 +246,8 @@ export type StudyContext = {
   store: RunStore;
   labs: LabWorker;
   dependencies: DependencyPort | null;
-  runtime: BoundedAgentRuntime;
+  /** The study's shared evidence board. */
+  board: EvidenceBoard;
   config: StudyConfig;
   /** Private per-run directory on the host (checkouts, datasets, exports). */
   workDir: string;
@@ -276,5 +278,5 @@ export type StudyContext = {
   launch: <T>(role: AgentRole, options: LaunchOptions<T>) => Promise<{ agentId: string; done: Promise<AgentOutcome<T>> }>;
   /** Exports the lab's artifacts and destroys it; later lab tools are refused. */
   finishLab: (agentId: string, reason: string) => Promise<void>;
-  event: (type: string, status: RunEvent["status"], summary: string, payload?: Record<string, unknown>) => void;
+  event: (type: RunEventType, status: RunEvent["status"], summary: string, payload?: Record<string, unknown>) => void;
 };
