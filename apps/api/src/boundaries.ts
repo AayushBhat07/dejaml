@@ -10,6 +10,11 @@ import { dirname, normalize, resolve, sep } from "node:path";
  * creation is behind `LabWorker` in @dejaml/lab-manager.
  */
 
+/** Tells the operator about an error no caller handles. The stack only: an error's other fields can hold request headers. */
+export function logUnexpected(where: string, error: unknown): void {
+  console.error(`${where}: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+}
+
 /** One unit of work for a worker: a new study or the resumption of a saved one. */
 export type Job = {
   runId: string;
@@ -67,7 +72,7 @@ export class InProcessJobDispatcher implements JobDispatcher {
     this.#controllers.set(job.runId, controller);
     const running = job
       .run(controller.signal)
-      .catch(() => undefined)
+      .catch((error: unknown) => logUnexpected(`${job.kind} job ${job.runId}`, error))
       .finally(() => {
         this.#controllers.delete(job.runId);
         if (this.#active === running) this.#active = null;
