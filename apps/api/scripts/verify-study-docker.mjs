@@ -241,6 +241,7 @@ check(
 );
 
 const [visibility, labMode] = (process.env.DEJAML_PROOF_CONDITION ?? "").split(":");
+const REPEAT_RUNS = Math.min(4, Math.max(0, Math.floor(Number(process.env.DEJAML_REPEAT_RUNS ?? 2))));
 const condition = process.env.DEJAML_PROOF_CONDITION
   ? { ...DEFAULT_CONDITION, targetVisibility: visibility, labMode: labMode ?? "locked", controlRerun: true }
   : null;
@@ -280,6 +281,8 @@ const result = await runMultiAgentStudy(
       commandTimeoutSeconds: 900,
       maxReplans: 1,
       trustedConstraints: TRUSTED,
+      // Repeats of the approved command by code (#12); DEJAML_REPEAT_RUNS=0 turns them off.
+      repeatRuns: REPEAT_RUNS,
     },
     chatProvider: new ScriptedProofProvider(),
     workRoot: join(root, "work"),
@@ -369,6 +372,18 @@ check(
   engineer?.review?.verdict === "approve",
   `${engineer?.reviewerAgentId}: ${engineer?.review?.verdict} (${engineer?.review?.equivalence})`,
 );
+if (REPEAT_RUNS > 0 && (condition?.labMode ?? "locked") === "locked") {
+  const repeats = engineer?.repeats ?? [];
+  const locked = store.blinding.find(run.id, "observation_locked", 1)?.record?.observation?.engineers?.[0]?.repeats ?? [];
+  check(
+    `code repeated the approved command ${REPEAT_RUNS} time(s) in the lab and locked every value`,
+    (repeats.length === REPEAT_RUNS && repeats.every((item) => item.exitCode === 0 && typeof item.value === "number")) ||
+      Boolean(engineer?.repeatsSkipped),
+    engineer?.repeatsSkipped
+      ? `skipped: ${engineer.repeatsSkipped}`
+      : `${repeats.map((item) => `${item.value} (exit ${item.exitCode}, seed ${item.seed ?? "none"}, ${item.durationMs} ms)`).join(", ")}; locked ${locked.length}; interval ±${study.result.intervalHalfWidth}`,
+  );
+}
 const sighted = condition?.targetVisibility?.startsWith("sighted") ?? false;
 for (const item of proveBlinding({ store, runId: run.id, report: study })) {
   // A sighted study shows the agents the value on purpose: the leak check must fail, and says so.

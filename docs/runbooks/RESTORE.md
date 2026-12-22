@@ -21,6 +21,14 @@ After project tooling exists, also run the root `check` command documented in `R
 
 ## 3. Restore external prerequisites
 
+`npm run doctor` checks all of the local ones at once (Node.js 24+, npm,
+Python 3, a running Linux Docker engine on amd64 or arm64, at least 8 GB of free
+disk, a free API port, and whether a model provider is configured) and prints
+the fix for each problem. It never prints a key. `npm run setup` runs the doctor,
+asks for a provider, runs `npm run bootstrap --quick` unless its stamp
+(`artifacts/setup/bootstrap-stamp.json`) still matches the checkout, and starts
+the app. Delete that stamp to force a fresh bootstrap.
+
 - Git and GitHub CLI
 - supported Node.js runtime
 - Python/uv for the curated-case runner

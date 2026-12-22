@@ -1,6 +1,6 @@
 import { Badge, type Tone } from "../Badge";
 import { equivalenceLabel, type AgentCard, type CleanupSummary, type LabCard, type RunView } from "../../lib/live-run";
-import type { ReportSummary } from "../../lib/run-client";
+import type { CostTime, ReportSummary, RunSpreadSummary } from "../../lib/run-client";
 import { formatMetricValue } from "./format";
 
 export const RESULTS: Record<string, { label: string; tone: Tone; explanation: string }> = {
@@ -95,6 +95,103 @@ function CleanupLine({ cleanup, labs }: { cleanup: CleanupSummary | null; labs: 
   );
 }
 
+function duration(ms: number | null): string {
+  if (ms === null) return "–";
+  if (ms < 60_000) return `${Math.round(ms / 1000)} s`;
+  const minutes = Math.floor(ms / 60_000);
+  const seconds = Math.round((ms % 60_000) / 1000);
+  return minutes < 60 ? `${minutes} min ${seconds} s` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+function dollars(value: number | null): string {
+  if (value === null) return "unknown";
+  return value < 0.01 && value > 0 ? "< $0.01" : `$${value.toFixed(2)}`;
+}
+
+/** What the study cost and how long it took (#16). */
+function CostTimeBlock({ costTime }: { costTime: CostTime }) {
+  return (
+    <div className="stack-tight" data-testid="cost-time">
+      <h3 className="lab-subhead">Cost and time</h3>
+      <div className="comparison">
+        <Stat label="Total time" value={duration(costTime.wallMs)} testId="cost-wall" />
+        <Stat label="Lab time" value={duration(costTime.labMs)} testId="cost-lab" />
+        <Stat label="Model cost" value={dollars(costTime.costUsd)} testId="cost-usd" />
+        <Stat
+          label="Tokens in / out"
+          value={`${costTime.inputTokens.toLocaleString("en-US")} / ${costTime.outputTokens.toLocaleString("en-US")}`}
+          testId="cost-tokens"
+        />
+        <Stat label="Model calls" value={String(costTime.modelCalls)} testId="cost-calls" />
+      </div>
+      {costTime.unpricedAgents.length ? (
+        <p className="muted small" data-testid="cost-unpriced">
+          Price unknown for {costTime.unpricedAgents.join(", ")}
+          {costTime.costUsd === null ? "." : "; the cost above leaves them out."}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** The official command's runs as dots, with the 95% prediction interval around their mean and the paper's value once revealed (#12). */
+function RunsBlock({ runs, paperValue, unit }: { runs: RunSpreadSummary; paperValue: number | null; unit: string | null }) {
+  const mean = runs.mean ?? runs.values[0]!;
+  const half = runs.halfWidth ?? 0;
+  const points = [...runs.values, mean - half, mean + half, ...(paperValue === null ? [] : [paperValue])];
+  const low = Math.min(...points);
+  const high = Math.max(...points);
+  const pad = (high - low || Math.abs(mean) || 1) * 0.1;
+  const x = (value: number): number => 10 + ((value - (low - pad)) / (high - low + 2 * pad)) * 280;
+  return (
+    <div className="stack-tight" data-testid="run-spread">
+      <h3 className="lab-subhead">
+        {runs.values.length === 1 ? "One run of the approved command" : `${runs.values.length} runs of the approved command`}
+      </h3>
+      <svg viewBox="0 0 300 40" width="100%" height="40" role="img" aria-label="Runs, their 95% prediction interval and the paper's value">
+        {half > 0 ? (
+          <rect
+            x={x(mean - half)}
+            y={12}
+            width={x(mean + half) - x(mean - half)}
+            height={16}
+            rx={3}
+            fill="currentColor"
+            opacity={0.12}
+            data-testid="run-interval"
+          />
+        ) : null}
+        <line x1={10} x2={290} y1={20} y2={20} stroke="currentColor" opacity={0.3} />
+        {runs.values.map((value, index) => (
+          <circle key={`${index}-${value}`} cx={x(value)} cy={20} r={4} fill="currentColor" data-testid="run-dot" />
+        ))}
+        {paperValue !== null ? (
+          <line
+            x1={x(paperValue)}
+            x2={x(paperValue)}
+            y1={6}
+            y2={34}
+            stroke="currentColor"
+            strokeWidth={2}
+            strokeDasharray="3 2"
+            data-testid="run-paper"
+          />
+        ) : null}
+      </svg>
+      <p className="muted small" data-testid="run-spread-text">
+        {runs.values.map((value) => formatMetricValue(value, unit)).join(", ")}
+        {runs.values.length > 1 ? ` · mean ${formatMetricValue(mean, unit)}` : ""}
+        {half > 0
+          ? ` · 95% prediction interval ±${formatMetricValue(half, null)}`
+          : runs.values.length > 1
+            ? " · no spread between runs"
+            : ""}
+        {paperValue !== null ? ` · dashed line: the paper's ${formatMetricValue(paperValue, unit)}` : ""}
+      </p>
+    </div>
+  );
+}
+
 export function Completion({
   view,
   report,
@@ -169,6 +266,8 @@ export function Completion({
           testId="tolerance-value"
         />
       </div>
+      {report?.runs ? <RunsBlock runs={report.runs} paperValue={sealed ? null : paperValue} unit={unit} /> : null}
+      {report?.costTime ? <CostTimeBlock costTime={report.costTime} /> : null}
       {!report && view.native ? (
         <p className="muted small">The measured value and its comparison are read from the server's report once the study finishes.</p>
       ) : null}
