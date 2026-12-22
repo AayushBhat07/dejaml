@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Badge } from "../components/Badge";
 import { FileDrop } from "../components/FileDrop";
+import { RunnabilityPanel } from "../components/RunnabilityPanel";
 import { checkPaper, formatBytes, type PaperCheck } from "../lib/paper";
-import type { ReviewedCase, ServerConfig, StudyOptions } from "../lib/run-client";
+import type { ReviewedCase, RunnabilityReport, ServerConfig, StudyOptions } from "../lib/run-client";
 
 type Accepted = Extract<PaperCheck, { ok: true }>;
 
@@ -46,9 +47,12 @@ function ClaimSummary({ item }: { item: ReviewedCase }) {
 
 export function NewStudy({
   onStart,
+  onCheck,
   config = null,
 }: {
   onStart: (paper: File, options: StudyOptions) => Promise<void>;
+  /** The server's free up-front runnability check; offered only when the server has it. */
+  onCheck?: (paper: File, repositoryUrl?: string) => Promise<RunnabilityReport>;
   /** Live server settings; null in replay mode, where no model is called. */
   config?: ServerConfig | null;
 }) {
@@ -65,10 +69,47 @@ export function NewStudy({
   const [caseId, setCaseId] = useState("");
   const [caseChosenByHash, setCaseChosenByHash] = useState(false);
 
+  const [report, setReport] = useState<RunnabilityReport | null>(null);
+  const [checkingRun, setCheckingRun] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const checkSeq = useRef(0);
+  const checkedRepository = useRef<string | null>(null);
+  const checkedPaper = useRef<string | null>(null);
+
   const live = config !== null;
   const modelReady = !live || (provider !== null && provider.models.includes(modelName));
   const chosen = cases.find((item) => item.caseId === caseId) ?? null;
   const matched = paper ? (cases.find((item) => item.paperSha256 === paper.sha256) ?? null) : null;
+
+  const canCheck = live && config?.runnabilityCheck === true && onCheck !== undefined;
+  // Open studies only: a reviewed case was already checked by a person.
+  const checkApplies = canCheck && paper !== null && !chosen;
+  // A "won't run" verdict blocks Start for an open study (the server refuses it too).
+  const blocked = checkApplies && report?.verdict === "blocked";
+
+  const runCheck = async (file: File, repository: string) => {
+    if (!onCheck) return;
+    const sequence = ++checkSeq.current;
+    checkedRepository.current = repository;
+    setCheckingRun(true);
+    setCheckError(null);
+    setReport(null);
+    try {
+      const result = await onCheck(file, repository || undefined);
+      if (sequence === checkSeq.current) setReport(result);
+    } catch (failure) {
+      if (sequence === checkSeq.current) setCheckError(failure instanceof Error ? failure.message : "the check failed");
+    } finally {
+      if (sequence === checkSeq.current) setCheckingRun(false);
+    }
+  };
+
+  // Check each new paper once it is an open study (right after upload, or when the reviewed case is cleared).
+  useEffect(() => {
+    if (!checkApplies || !paper || checkedPaper.current === paper.sha256) return;
+    checkedPaper.current = paper.sha256;
+    void runCheck(paper.file, repositoryUrl.trim());
+  }, [checkApplies, paper]);
 
   const chooseProvider = (id: string) => {
     setProviderId(id);
@@ -86,6 +127,9 @@ export function NewStudy({
       return;
     }
     setPaper(result);
+    setReport(null);
+    setCheckError(null);
+    checkedPaper.current = null;
     // The browser's SHA-256 of the PDF finds its reviewed case; the server checks the hash again.
     const match = cases.find((item) => item.paperSha256 === result.sha256 && item.available);
     if (match) {
@@ -98,7 +142,7 @@ export function NewStudy({
   };
 
   const start = async () => {
-    if (!paper || !modelReady) return;
+    if (!paper || !modelReady || blocked || (checkApplies && checkingRun)) return;
     setStarting(true);
     setError(null);
     try {
@@ -245,11 +289,29 @@ export function NewStudy({
               value={repositoryUrl}
               disabled={starting}
               onChange={(event) => setRepositoryUrl(event.target.value)}
+              onBlur={() => {
+                // Check again when the repository changed since the last check.
+                if (checkApplies && paper && repositoryUrl.trim() !== checkedRepository.current)
+                  void runCheck(paper.file, repositoryUrl.trim());
+              }}
             />
           </label>
         ) : null}
+        {checkApplies && paper ? (
+          <RunnabilityPanel
+            report={report}
+            checking={checkingRun}
+            error={checkError}
+            onRecheck={() => void runCheck(paper.file, repositoryUrl.trim())}
+          />
+        ) : null}
         <div className="row">
-          <button className="button" type="button" disabled={!paper || !modelReady || starting} onClick={start}>
+          <button
+            className="button"
+            type="button"
+            disabled={!paper || !modelReady || starting || blocked || (checkApplies && checkingRun)}
+            onClick={start}
+          >
             {starting ? "Starting…" : chosen ? "Start reviewed study" : "Start study"}
           </button>
           {paper && !starting ? (
@@ -259,6 +321,11 @@ export function NewStudy({
           ) : null}
         </div>
         {paper && !modelReady ? <p className="muted small">Choose a model to start.</p> : null}
+        {blocked ? (
+          <p className="error small" role="alert" data-testid="runnability-blocked">
+            This paper won't run here, so a study can't be started. Name a different repository above if the paper's link is wrong.
+          </p>
+        ) : null}
       </div>
     </section>
   );

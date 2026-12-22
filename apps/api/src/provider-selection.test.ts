@@ -91,6 +91,7 @@ describe("GET /api/config", () => {
         { id: "custom", label: "Custom endpoint", models: ["lab-model"] },
       ],
       reviewedCases: [],
+      runnabilityCheck: false,
     });
     for (const secret of [SERVER_OPENAI_KEY, "custom-FIXTURE-key-3333", "llm.lab.example.test", "keySource", "baseUrl", "apiKey"]) {
       expect(text).not.toContain(secret);
@@ -106,6 +107,7 @@ describe("GET /api/config", () => {
     expect(JSON.parse(text)).toEqual({
       providers: [{ id: "cheaper_inference", label: "Cheaper Inference", models: ["claude-sonnet-5.5"] }],
       reviewedCases: [],
+      runnabilityCheck: false,
     });
     for (const hidden of [CHEAPER_KEY, "cheaperinference.com", "trusted_gateway", "baseUrl", "apiKey"]) expect(text).not.toContain(hidden);
     const unlisted = await upload({ providerId: "cheaper_inference", modelName: "claude-opus-5-5" });
@@ -117,7 +119,7 @@ describe("GET /api/config", () => {
 
   it("is empty when no provider key is configured", async () => {
     await start({ DEJAML_ANTHROPIC_MODELS: "claude-opus-5-5", DEJAML_OPENAI_MODELS: "gpt-fixture-1" });
-    expect(await (await fetch(`${base}/api/config`)).json()).toEqual({ providers: [], reviewedCases: [] });
+    expect(await (await fetch(`${base}/api/config`)).json()).toEqual({ providers: [], reviewedCases: [], runnabilityCheck: false });
     const refused = await upload({ providerId: "anthropic", modelName: "claude-opus-5-5" });
     expect(refused.status).toBe(400);
     expect(refused.error).toBe("Choose one of the configured model providers.");

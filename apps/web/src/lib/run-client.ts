@@ -48,7 +48,30 @@ export type ReviewedCase = {
   available: boolean;
 };
 
-export type ServerConfig = { providers: ProviderOption[]; reviewedCases?: ReviewedCase[] };
+export type ServerConfig = {
+  providers: ProviderOption[];
+  reviewedCases?: ReviewedCase[];
+  /** The server offers the free up-front runnability check (and refuses open studies it says won't run). */
+  runnabilityCheck?: boolean;
+};
+
+/** One signal from the up-front runnability check. */
+export type RunnabilityFinding = {
+  id: string;
+  label: string;
+  status: "ok" | "warn" | "block";
+  detail: string;
+  evidence: string[];
+};
+
+/** The up-front runnability check's answer: static signals only, no model, no lab, no cost. */
+export type RunnabilityReport = {
+  verdict: "likely" | "uncertain" | "blocked";
+  summary: string;
+  repository: { url: string; commitSha: string; source: "paper" | "form"; fileCount: number } | null;
+  findings: RunnabilityFinding[];
+  signals: { runtime: { bucket: "minutes" | "under_an_hour" | "hours" | "unknown" } } | null;
+};
 
 /** What the page knows about its live connection. */
 export type ConnectionState = "connecting" | "live" | "reconnecting" | "closed";
@@ -121,6 +144,8 @@ export interface RunClient {
   createRun(paper: File, options?: StudyOptions): Promise<RunHandle>;
   /** What the server needs before a study can start; null in replay mode. */
   config?(): Promise<ServerConfig | null>;
+  /** The free up-front check of whether a paper is likely to run here (live mode). */
+  checkRunnability?(paper: File, repositoryUrl?: string): Promise<RunnabilityReport>;
   /** Replays events after `afterSequence`, then streams new ones. Returns an unsubscribe function. */
   subscribe(runId: string, afterSequence: number, subscription: RunSubscription): () => void;
   cancel(runId: string): Promise<void>;
@@ -237,6 +262,18 @@ export class HttpRunClient implements RunClient {
   async config(): Promise<ServerConfig | null> {
     const response = await fetch(`${this.#base}/config`).catch(() => null);
     return response?.ok ? ((await response.json()) as ServerConfig) : null;
+  }
+
+  async checkRunnability(paper: File, repositoryUrl?: string): Promise<RunnabilityReport> {
+    const body = new FormData();
+    body.append("paper", paper, paper.name);
+    if (repositoryUrl) body.append("repositoryUrl", repositoryUrl);
+    const response = await fetch(`${this.#base}/runnability`, { method: "POST", body });
+    if (!response.ok) {
+      const detail = (await response.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(detail?.error ?? `The check failed (${response.status}).`);
+    }
+    return (await response.json()) as RunnabilityReport;
   }
 
   async createRun(paper: File, options: StudyOptions = {}): Promise<RunHandle> {

@@ -146,7 +146,12 @@ export function App({ client: provided }: { client?: RunClient }) {
         </p>
       ) : null}
       {!runId ? (
-        <NewStudy key={config ? "configured" : "default"} onStart={start} config={client.mode === "live" ? config : null} />
+        <NewStudy
+          key={config ? "configured" : "default"}
+          onStart={start}
+          {...(client.checkRunnability ? { onCheck: client.checkRunnability.bind(client) } : {})}
+          config={client.mode === "live" ? config : null}
+        />
       ) : (
         <LiveRun
           runId={runId}

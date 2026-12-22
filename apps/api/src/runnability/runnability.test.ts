@@ -1,0 +1,238 @@
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
+import { buildRepositoryManifest, RepositoryIntakeError, type RepositoryReceipt } from "@dejaml/repository-intake";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { paperPdf } from "../stand-ins.js";
+import { cachedChecker, checkRunnability, type RunnabilityReport } from "./check.js";
+import { assessSignals, verdictOf, type Finding } from "./signals.js";
+
+const COMMIT = "a".repeat(40);
+let work: string;
+beforeEach(async () => {
+  work = await mkdtemp(join(tmpdir(), "dejaml-runnability-"));
+});
+afterEach(async () => {
+  await rm(work, { recursive: true, force: true });
+});
+
+/** A stand-in for the guarded clone: writes the given files into a managed checkout. */
+function fakeAcquire(files: Record<string, string>, seen: string[] = []) {
+  return async (input: { repositoryUrl: string; destinationRoot: string }): Promise<RepositoryReceipt> => {
+    seen.push(input.repositoryUrl);
+    await mkdir(input.destinationRoot, { recursive: true });
+    const destination = await mkdtemp(join(input.destinationRoot, "dejaml-repo-"));
+    for (const [path, content] of Object.entries(files)) {
+      await mkdir(dirname(join(destination, path)), { recursive: true });
+      await writeFile(join(destination, path), content);
+    }
+    const manifest = await buildRepositoryManifest(destination);
+    return {
+      schemaVersion: 1,
+      repositoryUrl: input.repositoryUrl,
+      commitSha: COMMIT,
+      defaultBranch: "main",
+      repositorySizeKb: 1,
+      destination,
+      acquiredAt: new Date().toISOString(),
+      metadataSource: "unavailable",
+      fileCount: manifest.entries.length,
+      totalBytes: manifest.bytes,
+      manifestSha256: manifest.sha256,
+      manifest: manifest.entries,
+    } as RepositoryReceipt;
+  };
+}
+
+async function check(files: Record<string, string>, options: { repositoryUrl?: string; hosts?: string[]; pdf?: Uint8Array } = {}) {
+  return checkRunnability(
+    {
+      fileName: "paper.pdf",
+      data: options.pdf ?? (await paperPdf()),
+      ...(options.repositoryUrl ? { repositoryUrl: options.repositoryUrl } : {}),
+    },
+    {
+      workRoot: join(work, "checks"),
+      datasetAllowedHosts: options.hosts ?? ["archive.ics.uci.edu"],
+      labTimeoutSeconds: 900,
+      acquire: fakeAcquire(files) as never,
+    },
+  );
+}
+
+const byId = (report: RunnabilityReport, id: Finding["id"]) => report.findings.find((item) => item.id === id);
+
+describe("up-front runnability check", () => {
+  it("rates a small scikit-learn repository with bundled data as likely to run, and removes the checkout", async () => {
+    const report = await check({
+      "requirements.txt": "scikit-learn==1.5.2\npandas==2.2.3\n",
+      "train.py":
+        "from sklearn.ensemble import RandomForestClassifier\nimport pandas as pd\nif __name__ == '__main__':\n    pd.read_csv('data/train.csv')\n",
+      "data/train.csv": "a,b\n1,2\n",
+    });
+    expect(report.verdict).toBe("likely");
+    expect(report.costUsd).toBe(0);
+    expect(report.repository).toMatchObject({
+      url: "https://github.com/mtesha/tdl-vs-ml-urbanlandcover",
+      source: "paper",
+      commitSha: COMMIT,
+    });
+    expect(report.signals?.runtime.bucket).toBe("minutes");
+    expect(report.signals?.frameworks).toContain("scikit-learn");
+    expect(byId(report, "dataset")?.status).toBe("ok");
+    expect(await readdir(join(work, "checks"))).toEqual([]);
+  });
+
+  it("blocks R-only code", async () => {
+    const report = await check({ "analysis.R": "library(randomForest)\n", DESCRIPTION: "Package: x\n" });
+    expect(report.verdict).toBe("blocked");
+    expect(byId(report, "language")).toMatchObject({ status: "block" });
+    expect(report.summary).toMatch(/^Won't run here: .*no Python code/u);
+  });
+
+  it("blocks GPU programming libraries, but only warns about GPU builds of a framework the planner can swap", async () => {
+    const cupy = await check({ "requirements.txt": "cupy-cuda12x==13.3.0\nnumpy\n", "train.py": "import cupy\n" });
+    expect(cupy.verdict).toBe("blocked");
+    expect(byId(cupy, "dependencies")).toMatchObject({ status: "block", evidence: ["requirements.txt"] });
+
+    const tfGpu = await check({
+      "requirements.txt": "tensorflow-gpu==1.12.0\n",
+      "train.py": "import tensorflow\n",
+      "data/a.csv": "x\n1\n",
+    });
+    expect(tfGpu.verdict).toBe("uncertain");
+    expect(byId(tfGpu, "dependencies")?.detail).toMatch(/tensorflow-gpu==1\.12\.0.*CPU builds/u);
+  });
+
+  it("blocks a very large dataset used by the code, but only warns when the paper merely mentions it", async () => {
+    const used = await check({ "train.py": "from torchvision.datasets import ImageNet\nds = ImageNet('/data/imagenet')\n" });
+    expect(used.verdict).toBe("blocked");
+    expect(byId(used, "dataset")?.detail).toMatch(/ImageNet/u);
+
+    const findings = assessSignals({
+      pages: [{ pageNumber: 1, text: "Unlike prior work on ImageNet, we study tabular data." }],
+      repo: {
+        files: [
+          { path: "main.py", bytes: 10 },
+          { path: "data.csv", bytes: 5 },
+        ],
+        texts: new Map([["main.py", "import pandas\n"]]),
+        dependencies: null,
+      },
+      datasetAllowedHosts: [],
+      labTimeoutSeconds: 900,
+    }).findings;
+    expect(findings.find((item) => item.id === "dataset")?.status).toBe("warn");
+    expect(verdictOf(findings)).toBe("uncertain");
+
+    // ImageNet as the source of pretrained weights is not training on ImageNet.
+    const pretrained = await check({ "train.py": "# backbone: ResNet-18 pretrained on ImageNet\nimport torch\n", "data/x.csv": "a\n1\n" });
+    expect(byId(pretrained, "dataset")?.status).not.toBe("block");
+    expect(pretrained.verdict).not.toBe("blocked");
+  });
+
+  it("warns about hard-coded CUDA, unreachable data hosts and long deep-learning runs without blocking", async () => {
+    const report = await check(
+      {
+        "requirements.txt": "torch==2.3.0\n",
+        "train.py":
+          "import torch\nparser.add_argument('--device', default='cuda')\nEPOCHS = 300\n# data: https://www.kaggle.com/datasets/x/y and https://example.org/files/data.zip\n",
+      },
+      { hosts: [] },
+    );
+    expect(report.verdict).toBe("uncertain");
+    expect(byId(report, "gpu")).toMatchObject({ status: "warn", evidence: ["train.py"] });
+    expect(byId(report, "dataset")?.detail).toMatch(/example\.org.*DEJAML_DATASET_ALLOWED_HOSTS.*www\.kaggle\.com need a sign-in/su);
+    expect(report.signals?.runtime).toEqual({ bucket: "hours", maxEpochs: 300 });
+    expect(byId(report, "runtime")?.detail).toMatch(/15-minute command limit/u);
+  });
+
+  it("treats a dataset link on an allowed host as reachable", async () => {
+    const report = await check({
+      "run_experiment.py": "import pandas as pd\nURL = 'https://archive.ics.uci.edu/static/public/295/urban+land+cover.zip'\n",
+      "requirements.txt": "pandas\n",
+    });
+    expect(byId(report, "dataset")).toMatchObject({ status: "ok" });
+    expect(report.signals?.datasetHosts).toEqual(["archive.ics.uci.edu"]);
+    expect(report.verdict).toBe("likely");
+  });
+
+  it("blocks a paper with no repository link and no repository given, without fetching anything", async () => {
+    const seen: string[] = [];
+    const report = await checkRunnability(
+      { fileName: "paper.pdf", data: await paperPdf(false) },
+      { workRoot: join(work, "checks"), datasetAllowedHosts: [], labTimeoutSeconds: 900, acquire: fakeAcquire({}, seen) as never },
+    );
+    expect(report.verdict).toBe("blocked");
+    expect(byId(report, "repository")?.status).toBe("block");
+    expect(seen).toEqual([]);
+  });
+
+  it("uses the repository named in the form over the paper's link", async () => {
+    const seen: string[] = [];
+    await checkRunnability(
+      { fileName: "paper.pdf", data: await paperPdf(), repositoryUrl: "https://github.com/someone/other.git" },
+      {
+        workRoot: join(work, "checks"),
+        datasetAllowedHosts: [],
+        labTimeoutSeconds: 900,
+        acquire: fakeAcquire({ "a.py": "" }, seen) as never,
+      },
+    );
+    expect(seen).toEqual(["https://github.com/someone/other"]);
+  });
+
+  it("blocks an unreadable PDF and a private repository, but only warns when the fetch fails for a network reason", async () => {
+    const bad = await check({}, { pdf: new TextEncoder().encode("not a pdf") });
+    expect(bad.verdict).toBe("blocked");
+    expect(byId(bad, "paper")?.status).toBe("block");
+
+    const data = await paperPdf();
+    const failing = (error: Error) =>
+      checkRunnability(
+        { fileName: "paper.pdf", data },
+        {
+          workRoot: join(work, "checks"),
+          datasetAllowedHosts: [],
+          labTimeoutSeconds: 900,
+          acquire: (async () => {
+            throw error;
+          }) as never,
+        },
+      );
+    const privateRepo = await failing(new RepositoryIntakeError("private repositories are not supported", "private_repository"));
+    expect(privateRepo.verdict).toBe("blocked");
+    const offline = await failing(new RepositoryIntakeError("git fetch timed out", "acquisition_failed"));
+    expect(offline.verdict).toBe("uncertain");
+    expect(byId(offline, "repository")?.detail).toMatch(/could not be fetched/u);
+  });
+
+  it("caches reports by paper and repository field, but not fetch failures", async () => {
+    let calls = 0;
+    const report = (repository: RunnabilityReport["repository"]): RunnabilityReport => ({
+      schemaVersion: 1,
+      verdict: "uncertain",
+      summary: "",
+      paper: null,
+      repository,
+      findings: [],
+      signals: null,
+      checkedAt: "",
+      costUsd: 0,
+    });
+    const repo = { url: "https://github.com/a/b", commitSha: COMMIT, source: "paper" as const, fileCount: 1, totalBytes: 1 };
+    const cached = cachedChecker(async (input) => {
+      calls += 1;
+      return report(input.repositoryUrl === "offline" ? null : repo);
+    });
+    const data = new Uint8Array([1, 2, 3]);
+    await cached({ fileName: "p.pdf", data });
+    await cached({ fileName: "p.pdf", data });
+    expect(calls).toBe(1);
+    await cached({ fileName: "p.pdf", data, repositoryUrl: "offline" });
+    await cached({ fileName: "p.pdf", data, repositoryUrl: "offline" });
+    expect(calls).toBe(3);
+  });
+});

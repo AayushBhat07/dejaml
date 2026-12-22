@@ -32,6 +32,7 @@ pinned `dejaml/python-cpu:0.1.0` image, and the case dataset in
 | `DEJAML_STUDY_MAX_MINUTES` / `DEJAML_COMMAND_TIMEOUT_SECONDS` / `DEJAML_LAB_TIMEOUT_SECONDS` | `180` / `900` / `1800` | Study deadline, per-command limit, and lab lifetime. |
 | `DEJAML_PREP_ENABLED`, `DEJAML_PREP_IMAGES`, `DEJAML_PREP_PULL`, `DEJAML_PREP_RESOLVER_MODE`, `DEJAML_PREP_MAX_*_MB`, `DEJAML_PREP_MIN_FREE_MB`, `DEJAML_PREP_ALLOWED_HOSTS`, `DEJAML_PREP_CA_BUNDLE` | enabled | The egress-restricted, CPU-only, digest-pinned wheel download zone and its disk bounds. Compatibility constraints come only from `config/compatibility-constraints.txt`. |
 | `DEJAML_DATASET_ALLOWED_HOSTS` | empty | Dataset hosts the study may download from over HTTPS. Empty refuses every download. |
+| `DEJAML_RUNNABILITY_CHECK` | enabled | The free up-front runnability check (`POST /api/runnability`). Open studies it says won't run are refused with `422`. Set to `0` to turn it off. |
 
 `GET /api/health` (loopback clients only) reports the platform and lab image readiness, and for each available
 provider its `id`, `kind`, `endpointHost`, `official`, `https` and `route`: `official` (the default
@@ -91,7 +92,8 @@ See `docs/runbooks/DEMO.md`.
 
 | Method and path | Result |
 | --- | --- |
-| `POST /api/runs` | Multipart upload with a `paper` field. `202 {runId}`; `413` over 20 MB; `415` not multipart; `409` while another study runs. |
+| `POST /api/runs` | Multipart upload with a `paper` field. `202 {runId}`; `413` over 20 MB; `415` not multipart; `409` while another study runs; `422` for an open study the runnability check says won't run. |
+| `POST /api/runnability` | Multipart `paper` and optional `repositoryUrl`. `200` with the runnability report (verdict, findings, signals). No model is called. `429` while two checks already run. |
 | `GET /api/runs/:id` | Run snapshot. |
 | `GET /api/runs/:id/events?after=n` | Server-sent events, replayed from sequence `n` (or `Last-Event-ID`), then live. |
 | `POST /api/runs/:id/cancel` | `202` while running, `409` once finished. |
