@@ -22,6 +22,7 @@ pinned `dejaml/python-cpu:0.1.0` image, and the case dataset in
 | `DEJAML_ANTHROPIC_MODELS` / `DEJAML_ANTHROPIC_API_KEY` | `claude-opus-5-5,claude-sonnet-5-5` / unset | Anthropic models the website may offer, and the server key. |
 | `DEJAML_OPENAI_MODELS` / `DEJAML_OPENAI_API_KEY` | unset | OpenAI models and the server key. |
 | `DEJAML_CHEAPER_INFERENCE_MODELS` / `DEJAML_CHEAPER_INFERENCE_API_KEY` | `claude-sonnet-5.5` / unset | Cheaper Inference, a trusted third-party gateway (see below). `claude-sonnet-5.5` is the only permitted model. |
+| `DEJAML_GOOGLE_MODELS` / `DEJAML_GOOGLE_API_KEY` | `gemini-4-hydrogen` / unset | Google Gemini through Google's own OpenAI-compatible endpoint (see below). |
 | `DEJAML_CUSTOM_BASE_URL` / `_MODELS` / `_API_KEY` / `_LABEL` | unset | One administrator-configured OpenAI-compatible endpoint (HTTPS; plain HTTP only for localhost with `DEJAML_CUSTOM_ALLOW_LOCAL_HTTP=1`). |
 | `DEJAML_MODEL_PRICES` | unset | JSON price table for cost tracking. No prices are built in. |
 | `DEJAML_LAB_AGENT_ENABLED` | enabled | Set to `0` for the original deterministic lab path. |
@@ -31,10 +32,11 @@ pinned `dejaml/python-cpu:0.1.0` image, and the case dataset in
 | `DEJAML_STUDY_MAX_MINUTES` / `DEJAML_COMMAND_TIMEOUT_SECONDS` / `DEJAML_LAB_TIMEOUT_SECONDS` | `180` / `900` / `1800` | Study deadline, per-command limit, and lab lifetime. |
 | `DEJAML_PREP_ENABLED`, `DEJAML_PREP_IMAGES`, `DEJAML_PREP_PULL`, `DEJAML_PREP_RESOLVER_MODE`, `DEJAML_PREP_MAX_*_MB`, `DEJAML_PREP_MIN_FREE_MB`, `DEJAML_PREP_ALLOWED_HOSTS`, `DEJAML_PREP_CA_BUNDLE` | enabled | The egress-restricted, CPU-only, digest-pinned wheel download zone and its disk bounds. Compatibility constraints come only from `config/compatibility-constraints.txt`. |
 | `DEJAML_DATASET_ALLOWED_HOSTS` | empty | Dataset hosts the study may download from over HTTPS. Empty refuses every download. |
+| `DEJAML_RUNNABILITY_CHECK` | enabled | The free up-front runnability check (`POST /api/runnability`). Open studies it says won't run are refused with `422`. Set to `0` to turn it off. |
 
 `GET /api/health` (loopback clients only) reports the platform and lab image readiness, and for each available
 provider its `id`, `kind`, `endpointHost`, `official`, `https` and `route`: `official` (the default
-`api.openai.com` / `api.anthropic.com` endpoints), `trusted_gateway` (Cheaper Inference) or `custom` (the custom
+`api.openai.com` / `api.anthropic.com` endpoints and Google's `generativelanguage.googleapis.com`), `trusted_gateway` (Cheaper Inference) or `custom` (the custom
 endpoint or an overridden OpenAI base URL). It never includes a key. `GET /api/config` lists only provider ids,
 labels and allowed models.
 
@@ -51,6 +53,15 @@ zero-data-retention **disabled**: prompts and paper content sent through it may 
 it only for papers you may share with that third party. `apps/api/scripts/accept-real-paper.mjs` accepts it only
 on that host over HTTPS with `claude-sonnet-5.5`, and labels such runs "trusted third-party gateway", never a
 direct Anthropic run.
+
+### Google Gemini
+
+Google Gemini (provider id `google`, label "Google Gemini") uses Google's own OpenAI-compatible endpoint,
+`https://generativelanguage.googleapis.com/v1beta/openai`, fixed in server code; health reports it as
+`route: "official"`. It is offered only when `DEJAML_GOOGLE_API_KEY` is set and is listed after Anthropic and
+Cheaper Inference, so Claude stays the default. The adapter sends Gemini's tool-call thought signatures back on
+later turns (Gemini 3 and 4 refuse a turn without them) and counts thinking tokens as output. For cost reporting,
+add the model to `DEJAML_MODEL_PRICES` (Gemini 4 Hydrogen: 1.5 in, 7.5 out per million tokens).
 
 To prove the multi-agent study on the real pyts paper against real Docker, GitHub and PyPI with a scripted model (infrastructure only; it is never an acceptance run):
 
@@ -81,7 +92,8 @@ See `docs/runbooks/DEMO.md`.
 
 | Method and path | Result |
 | --- | --- |
-| `POST /api/runs` | Multipart upload with a `paper` field. `202 {runId}`; `413` over 20 MB; `415` not multipart; `409` while another study runs. |
+| `POST /api/runs` | Multipart upload with a `paper` field. `202 {runId}`; `413` over 20 MB; `415` not multipart; `409` while another study runs; `422` for an open study the runnability check says won't run. |
+| `POST /api/runnability` | Multipart `paper` and optional `repositoryUrl`. `200` with the runnability report (verdict, findings, signals). No model is called. `429` while two checks already run. |
 | `GET /api/runs/:id` | Run snapshot. |
 | `GET /api/runs/:id/events?after=n` | Server-sent events, replayed from sequence `n` (or `Last-Event-ID`), then live. |
 | `POST /api/runs/:id/cancel` | `202` while running, `409` once finished. |

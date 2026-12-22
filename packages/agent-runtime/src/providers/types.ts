@@ -22,6 +22,13 @@ export type ToolCall = {
   input: unknown;
   /** The raw argument text as received, kept for receipts and malformed-input errors. */
   rawInput: string;
+  /**
+   * Provider-native fields sent with this call that must be echoed back
+   * unchanged on later turns. Gemini's OpenAI-compatible endpoint puts its
+   * thought signature here (`extra_content.google.thought_signature`) and
+   * rejects the next request without it. Opaque to the runtime.
+   */
+  extraContent?: Record<string, unknown>;
 };
 
 export type ChatMessage =
@@ -120,7 +127,7 @@ export class ProviderError extends Error {
 export const INSPECT = Symbol.for("nodejs.util.inspect.custom");
 
 export interface ChatProvider {
-  /** Configured provider id, such as `openai`, `anthropic`, `cheaper_inference`, or `custom`. */
+  /** Configured provider id, such as `openai`, `anthropic`, `cheaper_inference`, `google`, or `custom`. */
   readonly id: string;
   readonly kind: "openai" | "anthropic" | "openai_compatible" | "scripted";
   chat(request: ChatRequest): Promise<ChatResponse>;

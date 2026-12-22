@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import {
   type ChatProvider,
@@ -17,12 +18,14 @@ import { buildPlatformSpec, type PaperDocument } from "@dejaml/contracts";
 import { LabManager } from "@dejaml/lab-manager";
 import { buildRepositoryManifest, type RepositoryReceipt } from "@dejaml/repository-intake";
 import { BlindingOrderError, RunStore } from "@dejaml/run-store";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_STUDY_RESOURCES } from "../pipeline.js";
+import { recoverAfterRestart } from "../server.js";
 import { ScriptedRuntime, STAND_IN_IMAGE_ID } from "../stand-ins.js";
 import { type Observation, valueForms } from "./blinding.js";
 import { proveBlinding } from "./blinding-proof.js";
+import type { DependencyPort } from "./context.js";
 import { fixedLabImagePort } from "./ports.js";
 import { DEFAULT_CONDITION, NO_TUNING_RULE, type StudyCondition } from "./condition.js";
 import { type MultiAgentResult, runMultiAgentStudy } from "./study.js";
@@ -63,6 +66,7 @@ class SentinelProvider implements ChatProvider {
   rejectFirstReview = false;
   /** The Paper Analyst first submits a shortened excerpt ("..."), as Kimi did, and must fix it. */
   shortenExcerptFirst = false;
+  requirements: string[] = [];
   #reviews = 0;
   #replanned = false;
   #officialReceipt: string | null = null;
@@ -177,7 +181,7 @@ class SentinelProvider implements ChatProvider {
             cwd: "work/repo",
           },
           python: "3.11",
-          requirements: [],
+          requirements: this.requirements,
           compatibilityConstraints: [],
           dataset: { name: "GunPoint", source: { kind: "repository", paths: ["train.py"] } },
           metricParser: { source: "json", path: "artifacts/result.json", key: "metrics.accuracyPercent", unit: "percent" },
@@ -367,10 +371,16 @@ async function study(
     rejectFirstReview?: boolean;
     shortenExcerptFirst?: boolean;
     tape?: RunTape;
+    /** Plans one package, prepared by a stand-in. */
+    dependencies?: DependencyPort;
+    onReviewer?: () => void;
+    /** The database file of the study; with `resumeRunId`, the study continues from what it holds. */
+    database?: string;
+    resumeRunId?: string;
     repeatRuns?: number;
   },
 ) {
-  const store = new RunStore();
+  const store = new RunStore(options.database);
   const runtime = new ScriptedRuntime();
   if (options.observedPercent !== undefined) runtime.resultAccuracyPercent = options.observedPercent;
   if (options.resultSequence) runtime.resultSequence = options.resultSequence;
@@ -379,8 +389,11 @@ async function study(
   const provider = new SentinelProvider(mode);
   if (options.rejectFirstReview) provider.rejectFirstReview = true;
   if (options.shortenExcerptFirst) provider.shortenExcerptFirst = true;
-  const { id: runId } = store.createRun({ fileName: "sentinel.pdf" });
+  if (options.dependencies) provider.requirements = ["pyts==0.13.0"];
+  const runId = options.resumeRunId ?? store.createRun({ fileName: "sentinel.pdf" }).id;
+  if (options.resumeRunId) await recoverAfterRestart({ store, labs });
   const controller = new AbortController();
+  provider.onReviewer = options.onReviewer ?? null;
   if (mode === "cancel_at_review") provider.onReviewer = () => controller.abort(new Error("cancelled by the user"));
   const result: MultiAgentResult = await runMultiAgentStudy(
     {
@@ -395,7 +408,7 @@ async function study(
       ...(options.tape ? { tape: () => options.tape! } : {}),
       store,
       labs,
-      dependencies: null,
+      dependencies: options.dependencies ?? null,
       images: fixedLabImagePort({ name: "dejaml/python-cpu:0.1.0", expectedImageId: STAND_IN_IMAGE_ID }),
       datasets: null,
       config: {
@@ -798,6 +811,96 @@ describe("blinded study: the sentinel value never reaches a blind agent, the bro
     const last = result.report.engineers[0]!.edits!.map((item) => item.receiptId);
     expect(last.length).toBeGreaterThan(0);
     expect(earlier.filter((id) => last.includes(id))).toEqual([]);
+  });
+
+  it("a restart during the last review keeps the measurement, its artifacts and the earlier edits", async () => {
+    let prepared = 0;
+    const dependencies: DependencyPort = {
+      screen: () => ({ refused: [] }),
+      check: async () => ({ ok: true, detail: {} }),
+      prepare: async () => {
+        prepared += 1;
+        return {
+          prepId: `prep_${prepared}`,
+          manifestSha256: "a".repeat(64),
+          wheelhouseDir: work,
+          installerWheel: null,
+          python: "3.11",
+          containerPlatform: "linux/amd64",
+          prepImage: null,
+          packages: [],
+          requested: [],
+          constraints: [],
+          changes: [],
+          receipts: {},
+        };
+      },
+      release: async () => ({ removed: true }),
+    };
+    const options = {
+      target: false,
+      condition: { targetVisibility: "sighted_instructed", labMode: "unguarded" },
+      openLabEdits: [{ path: "repo/train.py", change: "changed", code: true }],
+      rejectFirstReview: true,
+      dependencies,
+    } satisfies Parameters<typeof study>[1];
+    const [database, copy] = [join(work, "runs.sqlite"), join(work, "copy.sqlite")];
+    let rounds = 0;
+    const first = await study("open_tuner", {
+      ...options,
+      database,
+      onReviewer: () => {
+        // The database as a crash would leave it: just as the second round's Reviewer starts.
+        const file = new DatabaseSync(database);
+        const { n } = file.prepare("SELECT COUNT(*) AS n FROM agents WHERE role = 'independent_reviewer'").get() as { n: number };
+        if (n === 2 && rounds === 0) {
+          rounds = n;
+          file.exec(`VACUUM INTO '${copy}'`);
+        }
+        file.close();
+      },
+    });
+    expect(rounds).toBe(2);
+    prepared = 0;
+    const second = await study("open_tuner", { ...options, rejectFirstReview: false, database: copy, resumeRunId: first.runId });
+    const report = second.result.report;
+
+    // The finished lab round was used as it stood: no new Engineer, the same locked observation, the same result.
+    expect(second.provider.requests.some(({ role }) => role === "Lab Engineer")).toBe(false);
+    expect(report.engineers[0]!.official).toEqual(first.result.report.engineers[0]!.official);
+    expect(report.result.status).toBe(first.result.report.result.status);
+    expect(report.earlierEdits).toEqual(first.result.report.earlierEdits);
+    expect(report.earlierEdits).toHaveLength(1);
+    // The re-plan's guidance comes from the board, not from memory.
+    const planner = second.store.ledger.listAgents(first.runId).filter((agent) => agent.role === "reproduction_planner")[1]!;
+    expect((planner.task as { inputs: { previousRounds: unknown[] } }).inputs.previousRounds).toEqual([
+      expect.objectContaining({ reason: "reviewer_rejected_replan", guidance: "run the approved code unchanged" }),
+    ]);
+    // The Reviewer could still read the exported result file.
+    const reviewer = second.store.ledger.listAgents(first.runId).filter((agent) => agent.role === "independent_reviewer")[1]!;
+    const read = second.store.ledger.listReceipts({ agentId: reviewer.id }).find((receipt) => receipt.tool === "artifact_read");
+    expect(read?.status).toBe("ok");
+    // The wheels were fetched again only for the control rerun, which needs a new lab.
+    expect(prepared).toBe(1);
+    expect(report.condition.controlRerun?.status).toBe("measured");
+    expect(JSON.stringify(report)).not.toContain(work);
+    first.store.close();
+    second.store.close();
+  });
+
+  it("a study that ends before the reveal passes the condition check, unless an agent saw another number", async () => {
+    for (const targetVisibility of ["sighted", "decoy"] as const) {
+      const { store, runId, result } = await study("planner_states_value", { target: true, condition: { targetVisibility } });
+      expect(result.report.condition.shown).toBeNull();
+      const check = () =>
+        proveBlinding({ store, runId, report: result.report }).find((item) => item.name.startsWith("execution agents saw only"))!;
+      expect(check()).toMatchObject({ pass: true });
+      expect(leaks(check().info)).toEqual([]);
+      const planner = store.ledger.listAgents(runId).find((agent) => agent.role === "reproduction_planner")!;
+      (planner.task as { inputs: { paperResult: { value: number } } }).inputs.paperResult.value = 0.5;
+      vi.spyOn(store.ledger, "listAgents").mockReturnValue([planner]);
+      expect(check().pass).toBe(false);
+    }
   });
 
   it("a Paper Analyst whose excerpt is not verbatim is told so at finish and fixes it, instead of failing plan review", async () => {

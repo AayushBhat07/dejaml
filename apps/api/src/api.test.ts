@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { buildPlatformSpec, RunEventSchema, type ExperimentPlan, type RunEvent } from "@dejaml/contracts";
 import { LabManager } from "@dejaml/lab-manager";
 import { RunStore } from "@dejaml/run-store";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { checkDemoAcceptance } from "./acceptance.js";
 import { loadCases, type CuratedCase } from "./cases.js";
@@ -16,6 +16,7 @@ import type { StudyReport } from "./pipeline.js";
 import { loadProviderConfig } from "@dejaml/agent-runtime";
 
 import { DEFAULT_STUDY_RESOURCES } from "./pipeline.js";
+import type { RunnabilityChecker, RunnabilityReport } from "./runnability/check.js";
 import { createApiServer, recoverAfterRestart, type ApiServer } from "./server.js";
 import { type ClaimTarget, fixedLabImagePort, loadClaimTarget } from "./study/index.js";
 import { paperPdf, ScriptedModel, ScriptedRuntime, ScriptedStudyProvider, STAND_IN_IMAGE_ID, standInAcquire } from "./stand-ins.js";
@@ -51,6 +52,8 @@ async function startServer(
     adminToken?: string;
     /** Accepts the blinding study's research-condition fields. */
     researchConditions?: boolean;
+    /** The up-front runnability check. */
+    runnability?: RunnabilityChecker;
   } = {},
 ): Promise<void> {
   // A private project root holding the reviewed adapter and placeholder data files.
@@ -92,6 +95,7 @@ async function startServer(
     ...(options.reviewedTargets ? { reviewedTargets: options.reviewedTargets } : {}),
     ...(options.adminToken ? { adminToken: options.adminToken } : {}),
     ...(options.researchConditions ? { researchConditions: true } : {}),
+    ...(options.runnability ? { runnability: options.runnability } : {}),
     ...(options.autonomous
       ? {
           multiAgent: {
@@ -534,6 +538,56 @@ describe("Run API", () => {
     expect(store.listActiveRuns()).toHaveLength(0);
   });
 
+  it("serves the up-front runnability check and refuses an open study it says won't run, but never a reviewed case", async () => {
+    const paper = await paperPdf(false);
+    const seen: Array<{ repositoryUrl?: string }> = [];
+    const verdict = { current: "blocked" as RunnabilityReport["verdict"] };
+    const runnability: RunnabilityChecker = async (input) => {
+      seen.push(input.repositoryUrl ? { repositoryUrl: input.repositoryUrl } : {});
+      return {
+        schemaVersion: 1,
+        verdict: verdict.current,
+        summary: verdict.current === "blocked" ? "Won't run here: The repository has no Python code." : "Might run.",
+        paper: null,
+        repository: null,
+        findings: [],
+        signals: null,
+        checkedAt: new Date(0).toISOString(),
+        costUsd: 0,
+      };
+    };
+    await startServer({ autonomous: true, reviewedTargets: await fixtureTarget(paper), runnability });
+    const config = (await (await fetch(`${base}/api/config`)).json()) as { runnabilityCheck: boolean };
+    expect(config.runnabilityCheck).toBe(true);
+
+    const form = new FormData();
+    form.append("paper", new Blob([new Uint8Array(paper)]), "paper.pdf");
+    form.append("repositoryUrl", "https://github.com/example/r-only");
+    const checked = await fetch(`${base}/api/runnability`, { method: "POST", body: form });
+    expect(checked.status).toBe(200);
+    expect(((await checked.json()) as RunnabilityReport).verdict).toBe("blocked");
+    expect(seen.at(-1)).toEqual({ repositoryUrl: "https://github.com/example/r-only" });
+
+    const extra = new FormData();
+    extra.append("paper", new Blob([new Uint8Array(paper)]), "paper.pdf");
+    extra.append("apiKey", "sk-x");
+    expect((await fetch(`${base}/api/runnability`, { method: "POST", body: extra })).status).toBe(400);
+
+    // An open study (a different PDF, no reviewed case) is refused before any model is called.
+    const refused = await upload(await paperPdf(true));
+    expect(refused.status).toBe(422);
+    expect(((await refused.json()) as { error: string }).error).toMatch(/Won't run here/u);
+    expect(selections).toHaveLength(0);
+    expect(store.listActiveRuns()).toHaveLength(0);
+
+    // The reviewed case skips the check.
+    const calls = seen.length;
+    const reviewed = await upload(paper, "paper.pdf", { reviewedCaseId: "fixture-rf-accuracy" });
+    expect(reviewed.status).toBe(202);
+    expect(seen.length).toBe(calls);
+    await api.idle();
+  });
+
   it("refuses research conditions unless the server enables them, and runs one when it does", async () => {
     const paper = await paperPdf(false);
     const options = {
@@ -560,6 +614,66 @@ describe("Run API", () => {
     expect(report.study?.condition.controlRerun?.status).toBe("measured");
     expect(report.blindingProof?.find((item) => item.name.startsWith("execution agents saw only"))?.pass).toBe(true);
     expect(runtime.containers.size).toBe(0);
+  });
+
+  it("keeps the research condition for a paper without a reviewed case, and reports when the run really happened", async () => {
+    const url = "https://github.com/example/new-paper";
+    await startServer({ autonomous: true, researchConditions: true, repositoryUrl: url });
+    const response = await upload(await paperPdf(true, url), "paper.pdf", { targetVisibility: "sighted", labMode: "open" });
+    const { runId } = (await response.json()) as { runId: string };
+    await api.idle();
+    const report = (await (await fetch(`${base}/api/runs/${runId}/report`)).json()) as StudyReport;
+    expect(report.study?.condition).toMatchObject({ targetVisibility: "sighted", labMode: "open", controlRerun: { status: "measured" } });
+    const official = report.study!.engineers[0]!.official!;
+    expect(report.lab?.attempt).toMatchObject({ startedAt: official.startedAt, endedAt: official.endedAt });
+    // The attempt ended before the engineer's work was reviewed, not when the report was written.
+    const reviewing = report.study!.transitions.find((item) => item.stage === "reviewing")!;
+    expect(Date.parse(official.endedAt)).toBeLessThanOrEqual(Date.parse(reviewing.at));
+  });
+
+  it("never runs a research condition on the curated path", async () => {
+    await startServer({ autonomous: true, researchConditions: true });
+    const { runId } = (await (await upload(await paperPdf(), "paper.pdf", { targetVisibility: "sighted" })).json()) as { runId: string };
+    await api.idle();
+    const report = (await (await fetch(`${base}/api/runs/${runId}/report`)).json()) as StudyReport;
+    expect(report.study?.condition.targetVisibility).toBe("sighted");
+    await api.close();
+    store.close();
+    serverStarted = false;
+    await startServer({ researchConditions: true });
+    expect((await upload(await paperPdf(), "paper.pdf", { targetVisibility: "sighted" })).status).toBe(400);
+  });
+
+  it("gives the Debugger the number the study's condition shows", async () => {
+    const paper = await paperPdf(false);
+    await startServer({
+      autonomous: true,
+      researchConditions: true,
+      repositoryUrl: "https://github.com/example/new-paper",
+      commitSha: "7f8b1c4cbe5b4caf2f6cc8bc0d6fc31ce2f6bd71",
+      reviewedTargets: await fixtureTarget(paper),
+    });
+    runtime.failFirstRun = true;
+    const { runId } = (await (await upload(paper, "paper.pdf", { targetVisibility: "sighted" })).json()) as { runId: string };
+    await api.idle();
+    const report = (await (await fetch(`${base}/api/runs/${runId}/report`)).json()) as StudyReport;
+    const helper = store.ledger.listAgents(runId).find((agent) => agent.role === "debugger")!;
+    expect((helper.task as { inputs: Record<string, unknown> }).inputs.paperResult).toMatchObject({ value: 81.66 });
+    expect(report.blindingProof?.find((item) => item.name.startsWith("execution agents saw only"))?.pass).toBe(true);
+  });
+
+  it("logs an unexpected error for the operator and tells the client nothing about it", async () => {
+    await startServer();
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(store, "createRun").mockImplementation(() => {
+      throw new Error("disk is full");
+    });
+    const response = await upload(await paperPdf());
+    const logged = log.mock.calls.flat().join("\n");
+    vi.restoreAllMocks();
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain("disk is full");
+    expect(logged).toMatch(/POST \/api\/runs: Error: disk is full/u);
   });
 
   it("requires an explicit claim when one paper has multiple reviewed cases", async () => {

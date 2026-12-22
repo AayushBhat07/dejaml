@@ -520,10 +520,14 @@ export class BoundedAgentRuntime implements AgentRuntime {
           }
           ledger.appendTurn(agentId, usage.segments, {
             role: "user",
-            content: dropped
-              ? `[Your last reply had no readable tool call: the model server could not parse it and dropped it (${response.usage.outputTokens} output tokens, no text). ` +
-                `Call exactly one tool, with its arguments as a single valid JSON object that matches its schema. To finish, call ${FINISH}; if the task cannot be done, call ${GIVE_UP} with the reason.]`
-              : `Continue by calling a tool. When you are done, call ${FINISH}; if the task cannot be done, call ${GIVE_UP} with the reason.`,
+            content:
+              response.stopReason === "max_tokens"
+                ? `[Your last reply reached the output limit (${response.usage.outputTokens} output tokens, including any hidden thinking) before it made a tool call. ` +
+                  `Think briefly, then call exactly one tool. To finish, call ${FINISH}; if the task cannot be done, call ${GIVE_UP} with the reason.]`
+                : dropped
+                  ? `[Your last reply had no readable tool call: the model server could not parse it and dropped it (${response.usage.outputTokens} output tokens, no text). ` +
+                    `Call exactly one tool, with its arguments as a single valid JSON object that matches its schema. To finish, call ${FINISH}; if the task cannot be done, call ${GIVE_UP} with the reason.]`
+                  : `Continue by calling a tool. When you are done, call ${FINISH}; if the task cannot be done, call ${GIVE_UP} with the reason.`,
           });
           continue;
         }

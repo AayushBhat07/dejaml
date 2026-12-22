@@ -167,6 +167,18 @@ Every study report now carries its cost (priced agents summed, unpriced ones nam
 
 See `docs/phases/phase-06/subphase-06-10-cost-time-repeat-runs.md`.
 
+### 6.11 Google Gemini as a model provider — `IN PROGRESS`
+
+Adds Google's Gemini API (default model Gemini 4 Hydrogen) as a provider at a fixed official endpoint, next to Anthropic, OpenAI, Cheaper Inference and custom endpoints; Claude stays the default. The OpenAI-compatible adapter now keeps Gemini's thought signatures on tool calls and counts thinking tokens as output. A 3-run Urban comparison with Sonnet is planned and needs a Gemini key.
+
+See `docs/phases/phase-06/subphase-06-11-gemini-provider.md`.
+
+### 6.12 Up-front runnability check — `DONE`
+
+Before any model is called, a free static check reads the PDF and the pinned repository and says whether the paper is likely to run here: code language, GPU need, GPU-only packages, dataset reachability and size, entry point, and a rough runtime. The New Study page shows it and blocks Start on a "won't run" verdict, and the server refuses such open studies too. Reviewed cases skip it.
+
+See `docs/phases/phase-06/subphase-06-12-runnability-check.md`.
+
 ## Change rule
 
 If a completed sub-phase is later reverted or materially changed:

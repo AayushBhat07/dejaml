@@ -253,22 +253,30 @@ export function proveBlinding(input: { store: RunStore; runId: string; report: M
     .filter((agent) => agent.createdAt < revealAt && SHOWN_ROLES.has(agent.role as AgentRole))
     .map((agent) => (agent.task as { inputs?: { paperResult?: { value?: unknown } } }).inputs?.paperResult?.value ?? null);
   const anyShown = blindAgents.some((agent) => (agent.task as { inputs?: { paperResult?: unknown } }).inputs?.paperResult !== undefined);
+  // Before a reveal the report withholds the number, so the check uses the sealed target and what the agents got, and prints neither.
+  const row = target ? null : store.blinding.sealedTarget(runId);
+  const sealed = target ?? (row ? (JSON.parse(row.canonical) as SealedTarget) : null);
+  const value = target ? shown?.value : shownTo[0];
   let conditionOk: boolean;
   let conditionInfo: string;
   if (visibility === "blind") {
     conditionOk = !anyShown;
     conditionInfo = anyShown ? "a blind study showed an agent a paper result" : "blind: no agent was shown a paper result";
   } else {
-    const hashOk =
-      shown !== null &&
-      target !== null &&
-      recorded?.shownValueSha256 === sha256Hex(canonicalJson({ value: shown.value, salt: target.nonce }));
+    const hashOk = sealed !== null && recorded?.shownValueSha256 === sha256Hex(canonicalJson({ value, salt: sealed.nonce }));
     const kindOk =
-      shown !== null &&
-      target !== null &&
-      (visibility === "decoy" ? shown.kind === "decoy" && shown.value !== target.reportedValue : shown.value === target.reportedValue);
-    conditionOk = hashOk && kindOk && shownTo.length > 0 && shownTo.every((value) => value === shown?.value);
-    conditionInfo = `${visibility}: shown ${shown?.value ?? "nothing"} (${shown?.kind ?? "none"}${shown?.direction ? `, ${shown.direction}` : ""}) to ${shownTo.length} execution agent(s); hash ${hashOk ? "matches" : "does not match"} the pre-start record`;
+      (!target || shown?.kind === (visibility === "decoy" ? "decoy" : "true")) &&
+      (visibility === "decoy" ? value !== sealed?.reportedValue : value === sealed?.reportedValue);
+    if (!target && shownTo.length === 0) {
+      conditionOk = !anyShown;
+      conditionInfo = `${visibility}: the study ended before any execution agent started`;
+    } else {
+      conditionOk = hashOk && kindOk && shownTo.length > 0 && shownTo.every((item) => item === value);
+      const what = target
+        ? `${shown?.value ?? "nothing"} (${shown?.kind ?? "none"}${shown?.direction ? `, ${shown.direction}` : ""})`
+        : "a number (withheld: the target was not revealed)";
+      conditionInfo = `${visibility}: shown ${what} to ${shownTo.length} execution agent(s); hash ${hashOk ? "matches" : "does not match"} the pre-start record`;
+    }
   }
   check("execution agents saw only what the study condition allows", conditionOk, conditionInfo);
   return checks;

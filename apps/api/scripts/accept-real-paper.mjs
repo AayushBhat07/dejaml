@@ -491,7 +491,7 @@ const secretShapes = [
   /sk-(proj-)?[A-Za-z0-9_-]{20,}/u,
   /authorization["']?\s*[:=]/iu,
   /x-api-key/iu,
-  /DEJAML_(OPENAI|ANTHROPIC|CHEAPER_INFERENCE|CUSTOM)_API_KEY\s*[=:]\s*\S/u,
+  /DEJAML_(OPENAI|ANTHROPIC|CHEAPER_INFERENCE|GOOGLE|CUSTOM)_API_KEY\s*[=:]\s*\S/u,
 ];
 check("no secret in the report", !secretShapes.some((shape) => shape.test(reportText)));
 check("no OpenClaw on the path", !/openclaw/iu.test(reportText));

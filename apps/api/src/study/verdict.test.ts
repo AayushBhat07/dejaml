@@ -294,6 +294,8 @@ function outcome(value: number | null, overrides: Partial<EngineerOutcome> = {})
       cwd: "/workspace/case/work/repo",
       exitCode: 0,
       timedOut: false,
+      startedAt: "",
+      endedAt: "",
       durationMs: 1,
       stdoutSha256: SHA,
     },
@@ -350,7 +352,17 @@ describe("status from evidence", () => {
 
   it("never counts a failed run, an unparsed metric, or a rejected or non-equivalent review", () => {
     const failedRun = outcome(80, {
-      official: { receiptId: "r", argv: [], cwd: "", exitCode: 1, timedOut: false, durationMs: 1, stdoutSha256: SHA },
+      official: {
+        receiptId: "r",
+        argv: [],
+        cwd: "",
+        exitCode: 1,
+        timedOut: false,
+        startedAt: "",
+        endedAt: "",
+        durationMs: 1,
+        stdoutSha256: SHA,
+      },
     });
     expect(decideStatus({ ...base, contract, outcomes: [failedRun] }).status).toBe("inconclusive");
     expect(decideStatus({ ...base, contract, outcomes: [outcome(null)] }).status).toBe("inconclusive");

@@ -13,6 +13,7 @@ import {
   type ReportSummary,
   type ReviewedCase,
   type RunClient,
+  type RunnabilityReport,
   type RunSubscription,
 } from "./lib/run-client";
 import { blindedStream, SENTINEL_TEXT, studyEvents } from "./test/stream";
@@ -395,5 +396,104 @@ describe("reviewed cases", () => {
     });
     const alerts = screen.getAllByRole("alert").map((alert) => alert.textContent);
     expect(alerts).toContain("The uploaded paper is not the paper reviewed for this case.");
+  });
+});
+
+describe("up-front runnability check", () => {
+  const report = (verdict: RunnabilityReport["verdict"], summary: string): RunnabilityReport => ({
+    verdict,
+    summary,
+    repository: {
+      url: "https://github.com/example/paper-code",
+      commitSha: "0123456789abcdef0123456789abcdef01234567",
+      source: "paper",
+      fileCount: 12,
+    },
+    findings: [
+      {
+        id: "language",
+        label: "Code language",
+        status: verdict === "blocked" ? "block" : "ok",
+        detail: verdict === "blocked" ? "The repository has no Python code (R: 4 files)." : "Python (3 files).",
+        evidence: [],
+      },
+      {
+        id: "runtime",
+        label: "Runtime estimate",
+        status: "ok",
+        detail: "Classic machine learning: probably a few minutes on a CPU.",
+        evidence: [],
+      },
+    ],
+    signals: { runtime: { bucket: "minutes" } },
+  });
+
+  function renderChecked(
+    checkRunnability: NonNullable<RunClient["checkRunnability"]>,
+    createRun = vi.fn<RunClient["createRun"]>(async () => ({ runId: "run_created" })),
+  ) {
+    const live = scriptedLiveClient({
+      config: async () => ({ providers: [{ id: "openai", label: "OpenAI", models: ["gpt-x"] }], runnabilityCheck: true }),
+      checkRunnability,
+      createRun,
+    });
+    render(<App client={live.client} />);
+    return createRun;
+  }
+
+  it("checks a new paper before any study and blocks Start when it won't run", async () => {
+    const check = vi.fn<NonNullable<RunClient["checkRunnability"]>>(async () =>
+      report("blocked", "Won't run here: The repository has no Python code (R: 4 files)."),
+    );
+    const createRun = renderChecked(check);
+    await screen.findByLabelText("Provider");
+    await choosePaper(pdf("an R paper"));
+    await waitFor(() => expect(screen.getByTestId("runnability-verdict").textContent).toBe("Won't run"));
+    expect(check).toHaveBeenCalledOnce();
+    expect(check.mock.calls[0]![1]).toBeUndefined();
+    expect(screen.getByTestId("runnability").textContent).toContain("no Python code (R: 4 files)");
+    expect(screen.getByTestId("runnability-blocked").textContent).toContain("can't be started");
+    const start = screen.getByRole("button", { name: "Start study" }) as HTMLButtonElement;
+    expect(start.disabled).toBe(true);
+    await act(async () => {
+      fireEvent.click(start);
+    });
+    expect(createRun).not.toHaveBeenCalled();
+  });
+
+  it("re-checks with the repository the person names and allows Start when it is likely to run", async () => {
+    const check = vi.fn<NonNullable<RunClient["checkRunnability"]>>(async (_paper, repositoryUrl) =>
+      repositoryUrl
+        ? report("likely", "Likely to run: Python code, CPU-friendly, data reachable.")
+        : report("blocked", "Won't run here: The paper links no GitHub repository."),
+    );
+    const createRun = renderChecked(check);
+    await screen.findByLabelText("Provider");
+    await choosePaper(pdf("a paper without a link"));
+    await waitFor(() => expect(screen.getByTestId("runnability-verdict").textContent).toBe("Won't run"));
+    const field = screen.getByLabelText("Code repository (optional)");
+    fireEvent.change(field, { target: { value: "https://github.com/example/paper-code" } });
+    await act(async () => {
+      fireEvent.blur(field);
+    });
+    await waitFor(() => expect(screen.getByTestId("runnability-verdict").textContent).toBe("Likely to run"));
+    expect(check.mock.calls.at(-1)![1]).toBe("https://github.com/example/paper-code");
+    const start = screen.getByRole("button", { name: "Start study" }) as HTMLButtonElement;
+    expect(start.disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(start);
+    });
+    expect(createRun).toHaveBeenCalledOnce();
+  });
+
+  it("lets a study start when the check itself fails, since the server checks again", async () => {
+    const check = vi.fn<NonNullable<RunClient["checkRunnability"]>>(async () => {
+      throw new Error("Other papers are being checked. Try again in a moment.");
+    });
+    renderChecked(check);
+    await screen.findByLabelText("Provider");
+    await choosePaper(pdf("a paper"));
+    await screen.findByText(/The check could not finish/u);
+    expect((screen.getByRole("button", { name: "Start study" }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

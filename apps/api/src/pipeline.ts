@@ -294,9 +294,12 @@ export async function runStudy(
         ...(input.agents ? { provider: input.agents.selection.id, model: input.agents.selection.model } : {}),
       });
     }
-    const match = deps.cases.find((curated) => candidates.some((candidate) => candidate.repositoryUrl === curated.policy.repository.url));
+    // Only the multi-agent study can apply a research condition, so a study with one never takes the curated path.
+    const match = input.condition
+      ? undefined
+      : deps.cases.find((curated) => candidates.some((candidate) => candidate.repositoryUrl === curated.policy.repository.url));
     if (!match && deps.multiAgent?.enabled && candidates[0]) {
-      return await multiAgentStudy(paper, candidates, deps.multiAgent, null);
+      return await multiAgentStudy(paper, candidates, deps.multiAgent, null, input.condition);
     }
     if (!match) {
       const summary =

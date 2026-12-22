@@ -147,3 +147,30 @@ test("the post-run check accepts the gateway on the native runtime and says trus
     true,
   );
 });
+
+const GOOGLE_HEALTH = Object.freeze({
+  id: "google",
+  kind: "openai_compatible",
+  endpointHost: "generativelanguage.googleapis.com",
+  official: true,
+  route: "official",
+  https: true,
+});
+
+test("trusts Google Gemini only as Google's own official https endpoint", () => {
+  const result = classifyAcceptanceRoute({ providerId: "google", model: "gemini-4-hydrogen", health: GOOGLE_HEALTH });
+  assert.equal(result.ok, true);
+  assert.equal(result.label, "direct Google Gemini API");
+  for (const health of [
+    { ...GOOGLE_HEALTH, endpointHost: "generativelanguage.googleapis.com.evil.test" },
+    { ...GOOGLE_HEALTH, endpointHost: "127.0.0.1:8080" },
+    { ...GOOGLE_HEALTH, https: false },
+    { ...GOOGLE_HEALTH, https: undefined },
+    { ...GOOGLE_HEALTH, official: false },
+    { ...GOOGLE_HEALTH, route: "custom" },
+    { ...GOOGLE_HEALTH, id: "custom" },
+    null,
+  ]) {
+    assert.equal(classifyAcceptanceRoute({ providerId: "google", model: "gemini-4-hydrogen", health }).ok, false, JSON.stringify(health));
+  }
+});

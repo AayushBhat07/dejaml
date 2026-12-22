@@ -9,6 +9,10 @@ in [docs/phases/](docs/phases/).
 
 ### Added
 
+- Google Gemini provider (`DEJAML_GOOGLE_API_KEY`, default model
+  `gemini-4-hydrogen`) at Google's fixed OpenAI-compatible endpoint. The
+  adapter keeps Gemini's tool-call thought signatures and counts thinking
+  tokens as output.
 - `npm run setup`: one command from a fresh clone to the app in the browser
   (prerequisite doctor, hidden-key provider step, quick bootstrap skipped when
   nothing changed, start), and `npm run doctor` on its own (#30).
@@ -24,6 +28,18 @@ in [docs/phases/](docs/phases/).
 
 ### Fixed
 
+- A research condition was dropped for papers without a reviewed case, so a
+  sighted or open-lab request ran as the normal blinded study. Conditions are
+  now refused when autonomous studies are off.
+- The Debugger agent did not get the study's condition or model limits, so
+  sighted and decoy studies that used it failed their blinding check.
+- Study reports gave the time of the report as the start and end of the run.
+- Unexpected server errors are now logged.
+- A study restarted during its review threw away the finished lab work and then
+  failed. It now keeps the measurement, the exported artifacts, the re-plan
+  guidance and the earlier edits.
+- The blinding check no longer fails a sighted or decoy study only because it
+  ended before the reveal.
 - A web test that compared two renders of the live clock could fail when the
   renders fell in different seconds; the test now pins the clock.
 - The README reported the Urban Land Cover run as _Partially reproduced_

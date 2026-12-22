@@ -16,8 +16,9 @@ import { MAX_PDF_BYTES } from "@dejaml/paper-intake";
 import { canonicalizeGithubRepositoryUrl } from "@dejaml/repository-intake";
 import type { StructuredModelClient } from "@dejaml/research-runtime";
 
-import { InProcessJobDispatcher, type JobDispatcher } from "./boundaries.js";
+import { InProcessJobDispatcher, type JobDispatcher, logUnexpected } from "./boundaries.js";
 import { runStudy, type PipelineDependencies, type StudyReport } from "./pipeline.js";
+import type { RunnabilityChecker } from "./runnability/check.js";
 import { ChatStructuredClient } from "./structured.js";
 import {
   CASE_ID,
@@ -30,6 +31,8 @@ import {
 } from "./study/index.js";
 
 const MAX_UPLOAD_BYTES = MAX_PDF_BYTES + 64 * 1024;
+/** Runnability checks that may fetch a repository at the same time. */
+const MAX_RUNNABILITY_CHECKS = 2;
 const HEARTBEAT_MS = 15_000;
 const RUN_ID_PATTERN = /^run_[a-f0-9-]{36}$/u;
 const STATIC_TYPES: Record<string, string> = {
@@ -72,6 +75,12 @@ export type ApiOptions = Omit<PipelineDependencies, "model"> & {
    * never shows agents the paper's value.
    */
   researchConditions?: boolean;
+  /**
+   * The up-front runnability check (`POST /api/runnability`). When set, the
+   * server also runs it before accepting an open study and refuses a paper it
+   * says won't run. Reviewed cases skip it. Unset: no check, no endpoint.
+   */
+  runnability?: RunnabilityChecker | null;
 };
 
 export type ApiServer = {
@@ -279,7 +288,7 @@ export function createApiServer(options: ApiOptions): ApiServer {
     if (busy) throw new HttpError(409, "Another study is still running. Try again when it finishes.");
     const upload = await readUpload(request);
     const selection = parseSelection(upload, options.providers, request);
-    const condition = parseCondition(upload, options.researchConditions === true);
+    const condition = parseCondition(upload, options.researchConditions === true && options.multiAgent?.enabled === true);
     const rawRepository = upload.field("repositoryUrl");
     let repositoryUrl: string | undefined;
     if (rawRepository) {
@@ -310,6 +319,15 @@ export function createApiServer(options: ApiOptions): ApiServer {
       if (uploadSha256 !== target.paper.sha256) throw new HttpError(400, "The uploaded paper is not the paper reviewed for this case.");
       if (repositoryUrl && repositoryUrl !== target.repository.url)
         throw new HttpError(400, "A reviewed case names its own repository; leave the repository empty or use that one.");
+    }
+    if (!target && options.runnability) {
+      // Open studies only: refuse, before any model is called, a paper the up-front check says won't run.
+      const report = await options.runnability({
+        fileName: upload.fileName,
+        data: upload.data,
+        ...(repositoryUrl ? { repositoryUrl } : {}),
+      });
+      if (report.verdict === "blocked") throw new HttpError(422, report.summary);
     }
     let provider: ChatProvider;
     try {
@@ -366,6 +384,30 @@ export function createApiServer(options: ApiOptions): ApiServer {
     sendJson(response, 202, { runId });
   };
 
+  let checking = 0;
+  const checkRunnability = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+    const checker = options.runnability;
+    if (!checker) throw new HttpError(404, "Not found.");
+    const upload = await readUpload(request);
+    for (const name of upload.names) {
+      if (name !== "paper" && name !== "repositoryUrl")
+        throw new HttpError(400, "The check takes only the paper and an optional repository URL.");
+    }
+    if (checking >= MAX_RUNNABILITY_CHECKS) throw new HttpError(429, "Other papers are being checked. Try again in a moment.");
+    checking += 1;
+    try {
+      const rawRepository = upload.field("repositoryUrl");
+      const report = await checker({
+        fileName: upload.fileName,
+        data: upload.data,
+        ...(rawRepository ? { repositoryUrl: rawRepository } : {}),
+      });
+      sendJson(response, 200, report);
+    } finally {
+      checking -= 1;
+    }
+  };
+
   const streamEvents = (request: IncomingMessage, response: ServerResponse, runId: string, url: URL): void => {
     const lastEventId = Number(request.headers["last-event-id"] ?? Number.NaN);
     const after = Number.isInteger(lastEventId) ? lastEventId : Number(url.searchParams.get("after") ?? "0");
@@ -418,6 +460,7 @@ export function createApiServer(options: ApiOptions): ApiServer {
     const url = new URL(request.url ?? "/", "http://localhost");
     const method = request.method ?? "GET";
     if (url.pathname === "/api/runs" && method === "POST") return startRun(request, response);
+    if (url.pathname === "/api/runnability" && method === "POST") return checkRunnability(request, response);
     if (url.pathname === "/api/health" && method === "GET") {
       // Internal diagnostics: never secrets; answered only on the loopback interface.
       const remote = request.socket.remoteAddress ?? "";
@@ -429,6 +472,7 @@ export function createApiServer(options: ApiOptions): ApiServer {
       return sendJson(response, 200, {
         providers: publicProviders(options.providers),
         reviewedCases: publicReviewedCases(options.reviewedTargets),
+        runnabilityCheck: Boolean(options.runnability),
       });
     }
 
@@ -501,11 +545,15 @@ export function createApiServer(options: ApiOptions): ApiServer {
   const server = createServer((request, response) => {
     handle(request, response).catch((error: unknown) => {
       if (response.headersSent) {
+        logUnexpected("response interrupted", error);
         response.end();
         return;
       }
       if (error instanceof HttpError) sendJson(response, error.status, { error: error.message });
-      else sendJson(response, 500, { error: "Internal server error." });
+      else {
+        logUnexpected(`${request.method ?? ""} ${(request.url ?? "").split("?")[0]}`, error);
+        sendJson(response, 500, { error: "Internal server error." });
+      }
     });
   });
 
@@ -534,28 +582,24 @@ export function createApiServer(options: ApiOptions): ApiServer {
     const model = options.structuredModel
       ? options.structuredModel(provider, inputs.provider.model)
       : new ChatStructuredClient(provider, inputs.provider.model);
-    try {
-      const report = await runStudy(
-        {
-          runId,
-          fileName: inputs.paperDocument.file.originalName,
-          data: new Uint8Array(),
-          signal,
-          modelSource: "server",
-          agents: { provider, selection: inputs.provider },
-          resume: {
-            paper: inputs.paperDocument,
-            candidates: inputs.candidates,
-            target: inputs.reviewedTarget ?? null,
-            condition: inputs.condition ?? null,
-          },
+    const report = await runStudy(
+      {
+        runId,
+        fileName: inputs.paperDocument.file.originalName,
+        data: new Uint8Array(),
+        signal,
+        modelSource: "server",
+        agents: { provider, selection: inputs.provider },
+        resume: {
+          paper: inputs.paperDocument,
+          candidates: inputs.candidates,
+          target: inputs.reviewedTarget ?? null,
+          condition: inputs.condition ?? null,
         },
-        { ...options, model },
-      );
-      reports.set(runId, report);
-    } catch {
-      // runStudy records its own failure.
-    }
+      },
+      { ...options, model },
+    );
+    reports.set(runId, report);
   };
 
   return {
