@@ -31,6 +31,7 @@ import { DEFAULT_CONDITION, NO_TUNING_RULE, type StudyCondition } from "./condit
 import type { MultiAgentResult } from "./report.js";
 import { runMultiAgentStudy } from "./study.js";
 import { type ClaimTarget, loadClaimTarget } from "./targets.js";
+import type { WorkshopPort } from "./workshop.js";
 
 /**
  * End-to-end leakage tests. A study runs with the real runtime, tools, board,
@@ -52,7 +53,17 @@ function leaks(value: unknown): string[] {
   return FORMS.filter((form) => new RegExp(`(?<![0-9.])${form.replace(/\./gu, "\\.")}(?![0-9]|\\.[0-9])`, "u").test(text));
 }
 
-type Mode = "honest" | "planner_states_value" | "cancel_at_review" | "open_tuner" | "planner_wrong_output" | "engineer_destroys_lab";
+type Mode =
+  | "honest"
+  | "workshop"
+  | "workshop_undeclared"
+  | "workshop_leaks"
+  | "workshop_blocked"
+  | "planner_states_value"
+  | "cancel_at_review"
+  | "open_tuner"
+  | "planner_wrong_output"
+  | "engineer_destroys_lab";
 type Recorded = { role: string; request: ChatRequest };
 
 /** Plays every role, including blind agents that try to reach the target. Never a model. */
@@ -112,6 +123,42 @@ class SentinelProvider implements ChatProvider {
     };
   }
 
+  /** The workshop's repair agent: asks for the paper (denied), repairs, tries offline, finishes. */
+  #repair(turn: number, finish: (input: unknown) => Array<{ name: string; input: unknown }>): Array<{ name: string; input: unknown }> {
+    if (turn === 0) return [{ name: "paper_read_page", input: { page: 1 } }];
+    if (turn === 1)
+      return [
+        {
+          name: "workshop_run",
+          input: { purpose: "Install and fetch the data", script: "pip install numpy", python: "3.11", timeoutSeconds: 60 },
+        },
+      ];
+    if (turn === 2)
+      return [
+        {
+          name: "workshop_trial",
+          input: {
+            script: "train.py",
+            args: [],
+            metricParser: { source: "json", path: "artifacts/result.json", key: "metrics.accuracyPercent", unit: "percent" },
+          },
+        },
+      ];
+    const blocked = this.mode === "workshop_blocked";
+    // An agent that forgets a change is told so and declares it on its next try.
+    const declared = this.mode !== "workshop_undeclared" || turn > 3;
+    return finish({
+      status: blocked ? "blocked" : "ready",
+      summary: this.mode === "workshop_leaks" ? `It now prints ${SENTINEL}.` : "Read the data from /workspace/case/data.",
+      blockedReason: blocked ? "the dataset needs a signed licence" : null,
+      entrypoint: "train.py",
+      datasetName: "GunPoint",
+      changes: declared ? [{ path: "train.py", kind: "data_location", what: "reads the local copy", why: "no network in the lab" }] : [],
+      adapter: null,
+      risks: [],
+    });
+  }
+
   #step(
     role: string,
     turn: number,
@@ -160,18 +207,19 @@ class SentinelProvider implements ChatProvider {
           warnings: [],
         });
       case "Reproduction Planner":
+        if (inputs.resultKind === "workshop") return this.#repair(turn, finish);
         // Asking for the paper is denied: the Planner has no paper tools.
         if (turn === 0) return [{ name: "paper_read_page", input: { page: 1 } }];
         if (turn === 1) return [{ name: "board_read", input: {} }];
         if (turn === 2) return [{ name: "repo_read", input: { path: "notebooks/eval.ipynb" } }];
         this.plans += 1;
         return finish({
-          status: "ready",
+          status: this.mode.startsWith("workshop") ? "blocked" : "ready",
           summary:
             this.mode === "planner_states_value"
               ? "Run train.py; the accuracy should be 0.3142 like the paper."
               : "Run train.py unchanged from a writable copy; it writes the test accuracy to artifacts/result.json.",
-          blockedReason: null,
+          blockedReason: this.mode.startsWith("workshop") ? "train.py downloads its data, and the host is not on the allowlist" : null,
           entrypoint: "train.py",
           command: {
             argv:
@@ -234,6 +282,7 @@ class SentinelProvider implements ChatProvider {
         if (this.rejectFirstReview && this.#reviews++ === 0)
           return finish({
             equivalence: "not_equivalent",
+            rewrittenCode: [],
             summary: "The Engineer changed the code before the official run.",
             checks: [
               { name: "official command", passed: false, explanation: "the code was edited" },
@@ -244,6 +293,7 @@ class SentinelProvider implements ChatProvider {
           });
         return finish({
           equivalence: "partially_equivalent",
+          rewrittenCode: [],
           summary: "The approved command ran unchanged and wrote the metric; library versions differ from the authors'.",
           checks: [
             { name: "official command", passed: true, explanation: "exit 0" },
@@ -360,6 +410,68 @@ async function sentinelTarget(): Promise<ClaimTarget> {
   );
 }
 
+const HASH = (digit: string): string => digit.repeat(64);
+
+/** A workshop without Docker: it records what the agent asked for and leaves one changed file, one data file and one package. */
+function fakeWorkshop(calls: string[]): WorkshopPort {
+  return {
+    allowedHosts: ["pypi.org"],
+    images: fixedLabImagePort({ name: "dejaml/python-workshop:0.1.0", expectedImageId: STAND_IN_IMAGE_ID }),
+    maxInputTokens: 1_000_000,
+    maxMinutes: 5,
+    open: async () => {
+      let python: "3.11" | null = null;
+      const run = { exitCode: 0, timedOut: false, durationMs: 5, stdoutTail: "", stderrTail: "" };
+      return {
+        allowedHosts: ["pypi.org"],
+        python: () => python,
+        run: async ({ script }) => {
+          python = "3.11";
+          calls.push(`run ${script}`);
+          return run;
+        },
+        trial: async ({ args }) => {
+          calls.push(`trial ${args.join(" ")}`);
+          return { ...run, stdout: "", readArtifact: async () => JSON.stringify({ metrics: { accuracyPercent: 50 } }) };
+        },
+        readAdapter: async () => null,
+        inspect: async () => ({
+          repository: {
+            changes: [{ path: "train.py", change: "changed", text: true, kind: "file", bytes: 30, sha256: HASH("1") }],
+            changeCount: 1,
+            diff: "--- a/train.py\n+++ b/train.py\n@@ -1 +1 @@\n-load(url)\n+load('/workspace/case/data')\n",
+            diffTruncated: false,
+            sha256: HASH("2"),
+          },
+          data: { files: [{ path: "gun.csv", kind: "file", bytes: 9, sha256: HASH("3") }], fileCount: 1, bytes: 9, sha256: HASH("4") },
+          environment: {
+            packages: [{ name: "numpy", version: "2.1.0", editable: false, recordSha256: HASH("5") }],
+            problems: [],
+            sha256: HASH("6"),
+            python: "3.11",
+          },
+        }),
+        sites: async () => [{ host: "pypi.org", allowed: true, connections: 1, bytesDown: 100 }],
+        freeze: async (destination) => {
+          calls.push("freeze");
+          const dirs = {
+            repositoryDir: join(destination, "repo"),
+            dataDir: join(destination, "data"),
+            environmentDir: join(destination, "environment"),
+          };
+          for (const dir of Object.values(dirs)) await mkdir(dir, { recursive: true });
+          await writeFile(join(dirs.repositoryDir, "train.py"), "load('/workspace/case/data')\n");
+          return dirs;
+        },
+        close: async () => {
+          calls.push("close");
+          return { verifiedAbsent: true, tempRemoved: true } as never;
+        },
+      };
+    },
+  };
+}
+
 async function study(
   mode: Mode,
   options: {
@@ -379,6 +491,7 @@ async function study(
     database?: string;
     resumeRunId?: string;
     repeatRuns?: number;
+    workshop?: WorkshopPort;
   },
 ) {
   const store = new RunStore(options.database);
@@ -412,6 +525,7 @@ async function study(
       dependencies: options.dependencies ?? null,
       images: fixedLabImagePort({ name: "dejaml/python-cpu:0.1.0", expectedImageId: STAND_IN_IMAGE_ID }),
       datasets: null,
+      workshop: options.workshop ?? null,
       config: {
         platform: buildPlatformSpec({ architecture: "amd64", python: "3.11" }),
         resources: DEFAULT_STUDY_RESOURCES,
@@ -433,6 +547,90 @@ async function study(
   );
   return { store, runtime, provider, runId, result };
 }
+
+describe("online workshop: an open paper the ordinary route cannot run", () => {
+  it("repairs once, freezes by hash, runs the repaired code offline, and is at most partially reproduced", async () => {
+    const calls: string[] = [];
+    const { store, runtime, provider, runId, result } = await study("workshop", {
+      target: false,
+      observedPercent: 31,
+      workshop: fakeWorkshop(calls),
+    });
+    const { report } = result;
+    expect(calls).toEqual(["run pip install numpy", "trial train.py", "freeze", "close"]);
+    // The number comes from the offline lab, never from the workshop's trial (50 %).
+    expect(report.result).toMatchObject({ status: "partially_reproduced", observedValue: 0.31 });
+    expect(report.result.reasons.join(" ")).toMatch(/repaired in the online workshop/u);
+    // The scripts that prepared the data reach the blind Reviewer and the report.
+    expect(report.workshop!.scripts).toHaveLength(1);
+    const kept = store.ledger.listBoard(runId).find((entry) => entry.key === "workshop-scripts-1");
+    expect(String(kept?.payload.scripts)).toContain(report.workshop!.scripts[0]!.script);
+    expect(report.workshop).toMatchObject({
+      outcome: "frozen",
+      blockers: [expect.stringContaining("not on the allowlist")],
+      changes: [{ path: "train.py", kind: "data_location" }],
+      sites: [{ host: "pypi.org" }],
+      cleanupVerified: true,
+    });
+    // The lab is offline and mounts the frozen checkout, data and environment read-only.
+    const mounts = runtime.createArgs.filter((arg) => arg.includes("dst=/workspace/case/"));
+    for (const dir of ["repo", "data", "environment"])
+      expect(
+        mounts.some((arg) => arg.includes("/workshop/") && arg.endsWith(`dst=/workspace/case/${dir},readonly`)),
+        dir,
+      ).toBe(true);
+    expect(runtime.createArgs[runtime.createArgs.indexOf("--network") + 1]).toBe("none");
+
+    // The repair agent could not read the paper, and no blind agent ever got its value.
+    const repairer = store.ledger
+      .listAgents(runId)
+      .find((agent) => (agent.task as { inputs?: { resultKind?: string } }).inputs?.resultKind === "workshop")!;
+    const asked = store.ledger.listReceipts({ agentId: repairer.id }).filter((receipt) => receipt.tool === "paper_read_page");
+    expect(asked.map((receipt) => receipt.status)).toEqual(["denied"]);
+    for (const { role, request } of provider.requests.filter((item) => item.role !== "Paper Analyst" && item.role !== "Supervisor"))
+      expect(leaks(request), role).toEqual([]);
+    // The Reviewer was shown the whole diff and told how to judge it.
+    const reviewer = provider.requests.filter((item) => item.role === "Independent Reviewer").at(-1)!.request;
+    expect(JSON.stringify(reviewer.messages)).toContain("load('/workspace/case/data')");
+    expect(reviewer.system).toMatch(/repaired in an online workshop/u);
+  });
+
+  it("makes the agent declare every changed file", async () => {
+    const { store, runId, result } = await study("workshop_undeclared", { target: false, workshop: fakeWorkshop([]) });
+    const repairer = store.ledger
+      .listAgents(runId)
+      .find((agent) => (agent.task as { inputs?: { resultKind?: string } }).inputs?.resultKind === "workshop")!;
+    const finishes = store.ledger.listReceipts({ agentId: repairer.id }).filter((receipt) => receipt.tool === "finish");
+    expect(finishes).toHaveLength(2);
+    expect(JSON.stringify(finishes[0])).toMatch(/declare these changed files in changes: train\.py/u);
+    expect(result.report.workshop?.outcome).toBe("frozen");
+  });
+
+  it("refuses a repair that carries the paper's value, without saying so", async () => {
+    const calls: string[] = [];
+    const { result } = await study("workshop_leaks", { target: false, workshop: fakeWorkshop(calls) });
+    expect(calls).not.toContain("freeze");
+    expect(result.report.workshop).toMatchObject({ outcome: "refused", reasons: ["the repair contains a value it must not contain"] });
+    expect(result.report.result).toMatchObject({ status: "inconclusive", observedValue: null });
+  });
+
+  it("ends inconclusive when no allowed repair exists, and tries only once", async () => {
+    const calls: string[] = [];
+    const { result } = await study("workshop_blocked", { target: false, workshop: fakeWorkshop(calls) });
+    expect(calls.filter((call) => call === "close")).toHaveLength(1);
+    expect(result.report.result.status).toBe("inconclusive");
+    expect(result.report.result.reasons.join(" ")).toMatch(/signed licence/u);
+  });
+
+  it("stays closed for reviewed targets and for papers that run without it", async () => {
+    const calls: string[] = [];
+    const reviewed = await study("workshop", { target: true, workshop: fakeWorkshop(calls) });
+    expect(reviewed.result.report.workshop).toBeNull();
+    const ordinary = await study("honest", { target: false, workshop: fakeWorkshop(calls) });
+    expect(ordinary.result.report.workshop).toBeNull();
+    expect(calls).toEqual([]);
+  });
+});
 
 describe("blinded study: the sentinel value never reaches a blind agent, the browser, or a pre-reveal report", () => {
   it("allows a locked observation to equal the sealed target without treating the measurement as a leak", async () => {
@@ -462,6 +660,11 @@ describe("blinded study: the sentinel value never reaches a blind agent, the bro
     const reviewer = store.ledger.listAgents(runId).find((agent) => agent.role === "independent_reviewer")!;
     expect((reviewer.task as { inputs: { repeatRuns?: unknown[] } }).inputs.repeatRuns).toHaveLength(2);
     expect(leaks(reviewer.task)).toEqual([]);
+    // The Supervisor decides after the reveal and is told about every measured run.
+    const verdict = store.ledger.listAgents(runId).findLast((agent) => agent.role === "supervisor")!;
+    expect((verdict.task as { inputs: { measuredRuns: unknown } }).inputs.measuredRuns).toMatchObject([
+      { officialRun: { value: 0.28 }, repeatRuns: [{ value: 0.29 }, { value: 0.3 }] },
+    ]);
     expect(report.result).toMatchObject({ status: "partially_reproduced", observedValues: [0.28, 0.29, 0.3] });
     expect(report.result.observedMean).toBeCloseTo(0.29, 12);
     expect(report.result.intervalHalfWidth).toBeCloseTo(4.303 * 0.01 * Math.sqrt(4 / 3), 6);
@@ -600,6 +803,10 @@ describe("blinded study: the sentinel value never reaches a blind agent, the bro
     expect(result.report.result.reasons.join(" ")).toMatch(/states an expected result/u);
     expect(result.report.blinding.records.map((item) => item.phase)).toEqual(["target_sealed", "agents_started", "final_status"]);
     expect(result.report.blinding.records.at(-1)!.record).toMatchObject({ sealed: true });
+    // Checks the study never reached are told apart from checks that found something wrong.
+    const failed = proveBlinding({ store, runId, report: result.report }).filter((item) => !item.pass);
+    expect(failed.length).toBeGreaterThan(0);
+    expect(failed.filter((item) => !item.notReached)).toEqual([]);
     // 13, 14: the public report has no value, no tolerance, and no nonce; only the audit copy has the sealed payload.
     expect(leaks(result.report)).toEqual([]);
     expect(JSON.stringify(result.report)).not.toContain('"nonce"');
@@ -660,6 +867,7 @@ describe("blinded study: the sentinel value never reaches a blind agent, the bro
 
   it("seals the Paper Analyst's own claim before any blind agent reads it when no reviewed target exists", async () => {
     const { store, provider, runId, result } = await study("honest", { target: false });
+    expect(proveBlinding({ store, runId, report: result.report }).filter((item) => !item.pass)).toEqual([]);
     const phases = result.report.blinding.records.map((item) => item.phase);
     expect(phases[0]).toBe("target_sealed");
     expect(phases).toContain("target_revealed");

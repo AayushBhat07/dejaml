@@ -9,6 +9,12 @@ import type { Study } from "./state.js";
 /** Fetches the approved wheels and dataset for the labs; both are pinned by hash. */
 export async function fetchPrepared(study: Study, contract: ClaimContract): Promise<void> {
   const { runId, deps, event, ctx, board, workDir } = study;
+  if (contract.dataset.source.kind === "workshop") {
+    // Everything was frozen when the workshop closed; it lives only as long as this process's study folder.
+    if (!ctx.repaired)
+      throw new PreparationFailure("workshop_lost", "the service restarted after the workshop; start the study again", "inconclusive");
+    return;
+  }
   if (contract.environment.requirements.length && deps.dependencies) {
     ctx.prepared = await deps.dependencies.prepare({
       runId,

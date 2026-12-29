@@ -22,6 +22,7 @@ import { execute } from "./stages/execute.js";
 import { makePlan } from "./stages/plan.js";
 import { prepare } from "./stages/prepare.js";
 import { review } from "./stages/review.js";
+import { canOpenWorkshop, enterWorkshop } from "./stages/workshop.js";
 import type { MultiAgentDependencies, Study, StudyConclusion, StudyInput } from "./state.js";
 import { buildStudyTools } from "./tools.js";
 import { runStatusFor, terminalStageFor } from "./verdict.js";
@@ -61,6 +62,8 @@ async function openStudy(input: StudyInput, deps: MultiAgentDependencies, signal
     planDigest: null,
     prepared: null,
     datasets: [],
+    workshop: null,
+    repaired: null,
     labsByAgent: new Map(),
     exports: new Map(),
     launch: (role, options) => launch(study, role, options),
@@ -108,6 +111,7 @@ async function openStudy(input: StudyInput, deps: MultiAgentDependencies, signal
     policyViolations: [],
     infrastructureFailure: null,
     checkpointCount: 0,
+    workshopClean: true,
     revealed: null,
     shown: null,
     shownSalt: "",
@@ -122,7 +126,7 @@ async function openStudy(input: StudyInput, deps: MultiAgentDependencies, signal
   return study;
 }
 
-/** Runs the planning, preparation, execution and review rounds, until one is reviewed or the study stops. */
+/** Reads the paper and the repository, then runs the ordinary rounds and, if they stop an open paper, one in the online workshop. */
 async function investigate(study: Study): Promise<void> {
   const { ctx, stopReasons } = study;
   await analyse(study);
@@ -144,6 +148,15 @@ async function investigate(study: Study): Promise<void> {
     );
     return;
   }
+  await runRounds(study);
+  if (canOpenWorkshop(study)) {
+    enterWorkshop(study);
+    await runRounds(study);
+  }
+}
+
+/** Plans, prepares, executes and reviews, again for each re-plan, until a round is reviewed or stops. */
+async function runRounds(study: Study): Promise<void> {
   for (let round = 0; round <= study.config.maxReplans; round += 1) {
     const planned = await makePlan(study);
     if (planned === "replan") continue;

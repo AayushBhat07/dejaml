@@ -110,6 +110,8 @@ export function decideStatus(input: {
    */
   revealed: RevealedComparison | null;
   adapter: boolean;
+  /** The online workshop changed the paper's code, or only its data and packages: at most partially reproduced either way. */
+  repaired?: "code" | "setup" | null;
   outcomes: EngineerOutcome[];
   engineersLaunched: number;
 }): StatusDecision {
@@ -183,8 +185,12 @@ export function decideStatus(input: {
   const representative = approved.find((outcome) => outcome.label === consensus.representative)!;
   const spread = { ...spreads.get(representative.label)!, values: interval ? runValues(representative) : [representative.value!] };
   const group = approved.filter((outcome) => consensus.agreeing.includes(outcome.label));
+  const rewritten = [...new Set(group.flatMap((outcome) => outcome.review?.rewrittenCode ?? []))];
+  if (rewritten.length) reasons.push(`part of the authors' code was rewritten for this run: ${rewritten.join("; ")}`);
   const deviations =
+    rewritten.length > 0 ||
     input.adapter ||
+    Boolean(input.repaired) ||
     contract.environment.compatibilityConstraints.length > 0 ||
     group.some((outcome) => outcome.review?.equivalence !== "equivalent" || (outcome.submission?.deviations.length ?? 0) > 0);
   const equivalence = deviations ? "minor_deviations" : "equivalent";
@@ -213,6 +219,9 @@ export function decideStatus(input: {
   if (deviations) {
     const why = [
       input.adapter ? "an adapter wraps the official code" : null,
+      rewritten.length ? "part of the authors' code was rewritten" : null,
+      input.repaired === "code" ? "the code was repaired in the online workshop" : null,
+      input.repaired === "setup" ? "its data and packages were prepared in the online workshop" : null,
       contract.environment.compatibilityConstraints.length ? "compatibility constraints changed package versions" : null,
       group.some((outcome) => (outcome.submission?.deviations.length ?? 0) > 0) ? "the engineer declared deviations" : null,
       group.some((outcome) => outcome.review?.equivalence === "partially_equivalent")

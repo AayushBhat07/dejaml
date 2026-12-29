@@ -50,13 +50,20 @@ export function applyStudyEvent(run: RunState, row: EventRow): void {
       const stage = str(payload.stage);
       if (stage) {
         startedStages.add(stage);
+        failedStages.delete(stage);
         run.latestStage = stage;
         if (stage === "executing") run.executingRound = num(payload.attempt) ?? run.executingRound;
       }
       break;
     }
+    case "stage_failed": {
+      const stage = str(payload.stage);
+      if (stage) failedStages.add(stage);
+      break;
+    }
     case "replan":
       failedStages.delete("reconciling");
+      failedStages.delete("preparing");
       break;
     case "lab_image_ready":
       preparation.image = str(payload.image);
@@ -64,11 +71,16 @@ export function applyStudyEvent(run: RunState, row: EventRow): void {
     case "dependencies_prepared":
       preparation.wheels = { count: num(payload.packages) ?? 0, manifestSha256: str(payload.manifestSha256) };
       break;
+    case "workshop_frozen":
+      preparation.wheels = { count: num(payload.packages) ?? 0, manifestSha256: str(payload.environmentSha256) };
+      if (num(payload.dataFiles)) preparation.dataset = event.summary;
+      break;
     case "dataset_acquired":
       preparation.dataset = event.summary;
       break;
     case "preparation_failed":
       preparation.failure = event.summary;
+      failedStages.add("preparing");
       break;
     case "lab_ready": {
       const label = str(payload.engineer);

@@ -20,7 +20,8 @@ export const MAX_CHECKED_OUT_FILES = 20_000;
 export const DEFAULT_ACQUISITION_TIMEOUT_MS = 60_000;
 export const ACQUISITION_DIRECTORY_PREFIX = "dejaml-repo-";
 
-const GITHUB_LINK_PATTERN = /https?:\/\/(?:www\.)?github\.com\/[^\s<>()[\]{}"'`]+/giu;
+/** Papers often print links without a scheme (`github.com/owner/repo`); an email or a longer host name is not one. */
+const GITHUB_LINK_PATTERN = /(?:https?:\/\/(?:www\.)?|(?<![A-Za-z0-9.@/_-])(?:www\.)?)github\.com\/[^\s<>()[\]{}"'`]+/giu;
 const OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 const REPOSITORY_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
 const RESERVED_OWNERS = new Set([
@@ -132,8 +133,14 @@ export function discoverGithubRepositories(document: PaperDocument): RepositoryC
   const candidates = new Map<string, RepositoryCandidate>();
 
   for (const page of document.pages) {
-    for (const match of page.text.matchAll(GITHUB_LINK_PATTERN)) {
-      const rawUrl = trimUrlPunctuation(match[0]);
+    // A link broken after its scheme, after the owner, or at a hyphen is one link.
+    const text = page.text
+      .replace(/(https?):\s*\/\/\s*(?=(?:www\.)?github\.com\/)/giu, "$1://")
+      .replace(/(github\.com\/[A-Za-z0-9-]+\/)[ \t]*\r?\n[ \t]*(?=[A-Za-z0-9])/giu, "$1")
+      .replace(/(github\.com\/[^\s]*-)[ \t]*\r?\n[ \t]*(?=[A-Za-z0-9])/giu, "$1");
+    for (const match of text.matchAll(GITHUB_LINK_PATTERN)) {
+      const found = trimUrlPunctuation(match[0]);
+      const rawUrl = /^https?:/iu.test(found) ? found : `https://${found}`;
       try {
         const canonical = canonicalizeGithubRepositoryUrl(rawUrl);
         const key = canonical.repositoryUrl.toLowerCase();

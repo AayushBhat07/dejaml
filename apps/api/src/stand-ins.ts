@@ -644,6 +644,7 @@ export class ScriptedStudyProvider implements ChatProvider {
         const approve = this.review.equivalence === "equivalent" || this.review.equivalence === "partially_equivalent";
         return finish({
           equivalence: this.review.equivalence,
+          rewrittenCode: [],
           summary: approve ? "The approved official command ran and wrote the metric." : "The metric does not come from the paper's model.",
           checks: [
             { name: "official command ran", passed: true, explanation: "the official receipt exited 0" },

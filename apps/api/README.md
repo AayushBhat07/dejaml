@@ -32,6 +32,8 @@ pinned `dejaml/python-cpu:0.1.0` image, and the case dataset in
 | `DEJAML_STUDY_MAX_MINUTES` / `DEJAML_COMMAND_TIMEOUT_SECONDS` / `DEJAML_LAB_TIMEOUT_SECONDS` | `180` / `900` / `1800` | Study deadline, per-command limit, and lab lifetime. |
 | `DEJAML_PREP_ENABLED`, `DEJAML_PREP_IMAGES`, `DEJAML_PREP_PULL`, `DEJAML_PREP_RESOLVER_MODE`, `DEJAML_PREP_MAX_*_MB`, `DEJAML_PREP_MIN_FREE_MB`, `DEJAML_PREP_ALLOWED_HOSTS`, `DEJAML_PREP_CA_BUNDLE` | enabled | The egress-restricted, CPU-only, digest-pinned wheel download zone and its disk bounds. Compatibility constraints come only from `config/compatibility-constraints.txt`. |
 | `DEJAML_DATASET_ALLOWED_HOSTS` | empty | Dataset hosts the study may download from over HTTPS. Empty refuses every download. |
+| `DEJAML_WORKSHOP` | disabled | Set to `1` to let open papers that cannot run be repaired once in the online workshop, then measured offline ([design](../../docs/phases/phase-06/subphase-06-14-online-workshop.md)). |
+| `DEJAML_WORKSHOP_ALLOWED_HOSTS` | none | More sites the workshop may reach, by exact name. |
 | `DEJAML_RUNNABILITY_CHECK` | enabled | The free up-front runnability check (`POST /api/runnability`). Open studies it says won't run are refused with `422`. Set to `0` to turn it off. |
 
 `GET /api/health` (loopback clients only) reports the platform and lab image readiness, and for each available

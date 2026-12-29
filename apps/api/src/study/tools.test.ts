@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { DEFAULT_CONDITION } from "./condition.js";
 import type { EngineerLab, StudyContext } from "./context.js";
-import { buildStudyTools } from "./tools.js";
+import { buildStudyTools, fitBoard } from "./tools.js";
 
 let dir: string;
 let store: RunStore;
@@ -153,6 +153,8 @@ beforeEach(async () => {
     planDigest: "c".repeat(64),
     prepared: null,
     datasets: [],
+    workshop: null,
+    repaired: null,
     labsByAgent: new Map([["agt_eng", lab]]),
     exports: new Map(),
     launch: async () => {
@@ -169,6 +171,18 @@ beforeEach(async () => {
 afterEach(async () => {
   store.close();
   await rm(dir, { recursive: true, force: true });
+});
+
+describe("fitBoard", () => {
+  it("leaves a short board alone, and shortens only the long payloads of a long one", () => {
+    const short = { id: "1", payload: { text: "ok" } };
+    expect(fitBoard([short])).toEqual([short]);
+    const long = { id: "2", payload: { text: "x".repeat(20_000) } };
+    const newest = { id: "3", payload: { text: "failed run" } };
+    const view = fitBoard([short, long, newest]) as { note: string; entries: unknown[] };
+    expect(JSON.stringify(view).length).toBeLessThan(16_000);
+    expect(view.entries).toEqual([short, { id: "2", payload: { shortened: expect.any(String), characters: 20_011 } }, newest]);
+  });
 });
 
 describe("study tools", () => {

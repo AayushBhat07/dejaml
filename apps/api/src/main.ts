@@ -3,7 +3,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { platformFromEnv } from "@dejaml/contracts";
+import { platformFromEnv, ResourceBudgetSchema } from "@dejaml/contracts";
 import { ImageReadiness, LabManager, loadBaseImageLock } from "@dejaml/lab-manager";
 import { createChatProvider, loadProviderConfig, ProviderConfigError, providerRoute, publicProviders } from "@dejaml/agent-runtime";
 import { DEFAULT_DATASET_POLICY, parseAllowedHosts } from "@dejaml/net-guard";
@@ -15,8 +15,10 @@ import { DEFAULT_STUDY_RESOURCES } from "./pipeline.js";
 import { environmentSecrets, withSecrets } from "./boundaries.js";
 import { cachedChecker, checkRunnability } from "./runnability/check.js";
 import { createApiServer, recoverAfterRestart } from "./server.js";
+import { errorText } from "./study/stage-runner.js";
 import { loadReviewedTargets, localDatasetPort, preparerPort, readinessLabImagePort } from "./study/index.js";
 import { tapeFromEnv } from "./study/tape-files.js";
+import { workshopFromEnv } from "./workshop-setup.js";
 
 const projectRoot = resolve(fileURLToPath(new URL("../../../", import.meta.url)));
 const dataDir = resolve(process.env.DEJAML_DATA_DIR ?? join(projectRoot, "artifacts", "api"));
@@ -75,6 +77,26 @@ const number = (name: string, fallback: number): number => {
   return Number.isFinite(value) && value > 0 ? value : fallback;
 };
 
+const resources = {
+  ...DEFAULT_STUDY_RESOURCES,
+  timeoutSeconds: number("DEJAML_LAB_TIMEOUT_SECONDS", DEFAULT_STUDY_RESOURCES.timeoutSeconds),
+};
+const checkedResources = ResourceBudgetSchema.safeParse(resources);
+if (!checkedResources.success) {
+  process.stderr.write(`Lab limits are invalid (DEJAML_LAB_TIMEOUT_SECONDS): ${errorText(checkedResources.error)}\n`);
+  process.exit(1);
+}
+// Off unless DEJAML_WORKSHOP=1. Its leftovers carry the prep label and live in the prep folder, so prep's orphan cleanup covers them.
+const workshop = prep
+  ? await workshopFromEnv(process.env, {
+      projectRoot,
+      workRoot: join(dataDir, "prep-tmp"),
+      prepPolicy: loadPrepPolicy(process.env),
+      readiness,
+      resources,
+    })
+  : null;
+
 const recovery = await recoverAfterRestart({ store, labs, workRoot: dataDir, resumeStudies: process.env.DEJAML_AUTONOMOUS !== "0" });
 // A slow local model (for example an open-weight model on a laptop) needs longer per-call timeouts and agent wall clocks.
 const providerTimeoutSeconds = process.env.DEJAML_PROVIDER_TIMEOUT_SECONDS;
@@ -99,7 +121,7 @@ const api = createApiServer({
       : cachedChecker((input) =>
           checkRunnability(input, {
             workRoot: join(dataDir, "runnability"),
-            datasetAllowedHosts: datasetHosts,
+            datasetAllowedHosts: [...datasetHosts, ...(workshop?.allowedHosts ?? [])],
             labTimeoutSeconds: number("DEJAML_COMMAND_TIMEOUT_SECONDS", 900),
           }),
         ),
@@ -119,13 +141,11 @@ const api = createApiServer({
     dependencies: prep ? preparerPort(prep) : null,
     images: readinessLabImagePort({ readiness, lock: baseImages, contextDir: join(projectRoot, "lab-images/python-base") }),
     datasets: datasetHosts.length ? localDatasetPort({ ...DEFAULT_DATASET_POLICY, allowedHosts: datasetHosts }) : null,
+    workshop,
     ...(tape ? { tape } : {}),
     config: {
       platform,
-      resources: {
-        ...DEFAULT_STUDY_RESOURCES,
-        timeoutSeconds: number("DEJAML_LAB_TIMEOUT_SECONDS", DEFAULT_STUDY_RESOURCES.timeoutSeconds),
-      },
+      resources,
       engineers: Math.min(3, Math.floor(number("DEJAML_LAB_ENGINEERS", 1))),
       datasetPolicy: { ...DEFAULT_DATASET_POLICY, allowedHosts: datasetHosts },
       maxStudyMs: number("DEJAML_STUDY_MAX_MINUTES", 180) * 60_000,

@@ -5,7 +5,7 @@ import { launch, stableAgentId } from "./agents.js";
 import { executionContract } from "./blinding.js";
 import { isOpenLab } from "./condition.js";
 import { type CommandRecord, type EngineerLab, LAB_LAYOUT, type LabImage } from "./context.js";
-import { copyInLab, createStudyLab, finishLab, measureOfficial, setUpLab, snapshotArtifacts } from "./engineer-lab.js";
+import { copyInLab, createStudyLab, finishLab, measureOfficial, resetWorkspace, setUpLab, snapshotArtifacts } from "./engineer-lab.js";
 import { seededCommand } from "./interval.js";
 import { orchestratorActor, runInLab } from "./lab-tools.js";
 import { fetchPrepared } from "./prepared-files.js";
@@ -220,8 +220,8 @@ async function replayFinalSetup(
 }
 
 /**
- * Runs the approved command `count` more times in the same lab, by code alone. Each repeat starts from an
- * empty artifacts directory and gets its own receipt and parsed metric; with a plan seed, repeat i passes
+ * Runs the approved command `count` more times in the same lab, by code alone. Each repeat starts from the
+ * prepared state with an empty artifacts directory, and gets its own receipt and parsed metric; with a plan seed, repeat i passes
  * its own seed. The engineer's outputs are put back afterwards.
  */
 async function runRepeats(
@@ -234,7 +234,8 @@ async function runRepeats(
 ): Promise<RepeatRun[]> {
   const { config, event, ctx } = study;
   const seed = study.planOut?.plan?.seed ?? null;
-  const saved = `${LAB_LAYOUT.workdir}/${LAB_LAYOUT.scratchDir}/.dejaml-before-repeats`;
+  const savedName = ".dejaml-before-repeats";
+  const saved = `${LAB_LAYOUT.workdir}/${LAB_LAYOUT.scratchDir}/${savedName}`;
   const artifactsDir = `${LAB_LAYOUT.workdir}/${LAB_LAYOUT.artifactsDir}`;
   const timeout = Math.min(config.commandTimeoutSeconds, Math.max(120, contract.expectedRuntimeSeconds * 4));
   const results: RepeatRun[] = [];
@@ -243,6 +244,7 @@ async function runRepeats(
     for (let index = 1; index <= count && !study.signal.aborted; index += 1) {
       const seeded = seededCommand(first.argv, seed, index);
       await copyInLab(study, lab, "-", artifactsDir, true);
+      const clean = await resetWorkspace(study, lab, contract, [savedName]);
       const run = await runInLab(ctx, lab, orchestratorActor(), seeded.argv, first.cwd, seeded.env, timeout, { official: true });
       const measured = await measureOfficial(run, contract, await snapshotArtifacts(study, lab, run));
       results.push({
@@ -257,13 +259,15 @@ async function runRepeats(
         problem:
           measured.value !== null
             ? null
-            : run.timedOut
-              ? "timed out"
-              : run.exitCode !== 0
-                ? `exited with ${String(run.exitCode)}`
-                : measured.metric && !measured.metric.ok
-                  ? measured.metric.reason
-                  : "not measured",
+            : !clean
+              ? "the lab could not be put back as it was before the first run"
+              : run.timedOut
+                ? "timed out"
+                : run.exitCode !== 0
+                  ? `exited with ${String(run.exitCode)}`
+                  : measured.metric && !measured.metric.ok
+                    ? measured.metric.reason
+                    : "not measured",
       });
     }
   } finally {
@@ -305,7 +309,11 @@ export async function runControlRerun(study: Study): Promise<ControlRerun> {
   const agentId = `control_${stableAgentId(runId, "control").slice(4)}`;
   try {
     // A study resumed after its labs ran has no prepared files yet.
-    if ((study.prepOut?.dependencies && !ctx.prepared) || (contract.dataset.source.kind === "download" && !ctx.datasets.length)) {
+    if (contract.dataset.source.kind === "workshop" && !ctx.repaired) return skipped("the workshop's files are gone");
+    if (
+      (study.prepOut?.dependencies && !ctx.prepared && !ctx.repaired) ||
+      (contract.dataset.source.kind === "download" && !ctx.datasets.length)
+    ) {
       await fetchPrepared(study, contract);
       if (ctx.prepared?.manifestSha256 !== study.prepOut?.dependencies?.manifestSha256)
         return skipped("the packages prepared after a restart are not the ones the study used");

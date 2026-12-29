@@ -1,6 +1,6 @@
 import { Badge, type Tone } from "../Badge";
 import { equivalenceLabel, type AgentCard, type CleanupSummary, type LabCard, type RunView } from "../../lib/live-run";
-import type { CostTime, ReportSummary, RunSpreadSummary } from "../../lib/run-client";
+import type { CostTime, ReportSummary, RunSpreadSummary, WorkshopSummary } from "../../lib/run-client";
 import { formatMetricValue } from "./format";
 
 export const RESULTS: Record<string, { label: string; tone: Tone; explanation: string }> = {
@@ -134,6 +134,89 @@ function CostTimeBlock({ costTime }: { costTime: CostTime }) {
   );
 }
 
+const REPAIR_KINDS: Record<string, string> = {
+  dependency: "Package version",
+  path: "File path",
+  outdated_api: "Outdated library call",
+  gpu_to_cpu: "GPU to CPU",
+  data_location: "Data location",
+  output: "Saving the metric",
+};
+
+function megabytes(bytes: number): string {
+  return bytes < 1_048_576 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1_048_576).toFixed(1)} MB`;
+}
+
+/** What the online workshop changed, downloaded and reached before the offline run (6.14). */
+function WorkshopBlock({ workshop, measured }: { workshop: WorkshopSummary; measured: boolean }) {
+  const frozen = workshop.outcome === "frozen";
+  return (
+    <div className="stack-tight" data-testid="workshop">
+      <h3 className="lab-subhead">Online workshop</h3>
+      <p className="small">
+        <Badge tone={frozen ? "accent" : "warning"}>
+          {!frozen ? "Could not be repaired" : measured ? "Repaired, then run offline" : "Repaired, but not measured"}
+        </Badge>{" "}
+        {frozen ? workshop.summary : workshop.reasons.join("; ")}
+      </p>
+      {frozen ? (
+        <>
+          <p className="muted small">
+            {workshop.packages} packages, {workshop.dataFiles} data file{workshop.dataFiles === 1 ? "" : "s"}
+            {workshop.dataFiles ? ` (${megabytes(workshop.dataBytes)})` : ""}, all fixed by hash{measured ? " before the measured run" : ""}
+            .
+          </p>
+          {workshop.changes.length ? (
+            <ul className="scope-list small" data-testid="workshop-changes">
+              {workshop.changes.map((change) => (
+                <li key={change.path}>
+                  <span className="mono">{change.path}</span> · {REPAIR_KINDS[change.kind] ?? change.kind}: {change.what}{" "}
+                  <span className="muted">({change.why})</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="small">No file of the paper&apos;s code was changed.</p>
+          )}
+          {workshop.modelFiles.length ? (
+            <p className="small">Files that look like trained models: {workshop.modelFiles.join(", ")}</p>
+          ) : null}
+          {workshop.diff ? (
+            <details className="small">
+              <summary>Every code change</summary>
+              <pre className="mono" style={{ overflow: "auto", maxHeight: "24rem" }}>
+                {workshop.diff}
+              </pre>
+            </details>
+          ) : null}
+        </>
+      ) : null}
+      {workshop.scripts?.length ? (
+        <details className="small" data-testid="workshop-scripts">
+          <summary>Every script it ran</summary>
+          <pre className="mono" style={{ overflow: "auto", maxHeight: "24rem" }}>
+            {workshop.scripts
+              .map((item, index) => `# ${index + 1}. ${item.purpose} (exit ${String(item.exitCode)})\n${item.script}`)
+              .join("\n\n")}
+          </pre>
+        </details>
+      ) : null}
+      {workshop.sites.length ? (
+        <details className="small">
+          <summary>Sites it reached</summary>
+          <ul className="scope-list">
+            {workshop.sites.map((site) => (
+              <li key={`${site.host}-${String(site.allowed)}`}>
+                <span className="mono">{site.host}</span> {site.allowed ? megabytes(site.bytesDown) : "refused"}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
 /** The official command's runs as dots, with the 95% prediction interval around their mean and the paper's value once revealed (#12). */
 function RunsBlock({ runs, paperValue, unit }: { runs: RunSpreadSummary; paperValue: number | null; unit: string | null }) {
   const mean = runs.mean ?? runs.values[0]!;
@@ -148,6 +231,12 @@ function RunsBlock({ runs, paperValue, unit }: { runs: RunSpreadSummary; paperVa
       <h3 className="lab-subhead">
         {runs.values.length === 1 ? "One run of the approved command" : `${runs.values.length} runs of the approved command`}
       </h3>
+      {runs.failed ? (
+        <p className="small" data-testid="run-failed">
+          {runs.failed === 1 ? "1 repeat run" : `${runs.failed} repeat runs`} failed and gave no number, so how much the result varies is{" "}
+          {runs.values.length === 1 ? "unknown" : "less certain"}.
+        </p>
+      ) : null}
       <svg viewBox="0 0 300 40" width="100%" height="40" role="img" aria-label="Runs, their 95% prediction interval and the paper's value">
         {half > 0 ? (
           <rect
@@ -269,6 +358,7 @@ export function Completion({
         />
       </div>
       {report?.runs ? <RunsBlock runs={report.runs} paperValue={sealed ? null : paperValue} unit={unit} /> : null}
+      {report?.workshop ? <WorkshopBlock workshop={report.workshop} measured={Boolean(report.runs)} /> : null}
       {report?.costTime ? <CostTimeBlock costTime={report.costTime} /> : null}
       {!report && view.native ? (
         <p className="muted small">The measured value and its comparison are read from the server's report once the study finishes.</p>
@@ -279,6 +369,17 @@ export function Completion({
           <ul className="scope-list small" data-testid="result-reasons">
             {view.result.reasons.map((reason) => (
               <li key={reason}>{reason}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {report?.rewrittenCode?.length ? (
+        <div className="stack-tight" data-testid="rewritten-code">
+          <h3 className="lab-subhead">Part of the authors' code was rewritten</h3>
+          <p className="small">This number does not come only from the authors' own code. An agent rewrote:</p>
+          <ul className="scope-list small">
+            {report.rewrittenCode.map((item) => (
+              <li key={item}>{item}</li>
             ))}
           </ul>
         </div>

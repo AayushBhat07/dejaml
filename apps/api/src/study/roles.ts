@@ -1,5 +1,5 @@
 import type { AgentLimits, AgentRole } from "@dejaml/agent-runtime";
-import { MetricParserSchema, PythonVersionSchema } from "@dejaml/contracts";
+import { type ClaimContract, MetricParserSchema, PythonVersionSchema } from "@dejaml/contracts";
 import { z } from "zod";
 
 /**
@@ -182,6 +182,12 @@ export const ReviewSchema = z.object({
     .min(3)
     .max(12),
   concerns: z.array(z.string().max(1_000)).max(12),
+  rewrittenCode: z
+    .array(z.string().min(1).max(400))
+    .max(8)
+    .describe(
+      "Each part of the authors' code that an adapter, wrapper or changed file does itself instead of calling it, in one plain sentence naming the original file or function and which part of the measured number depends on it. An empty list only when all of the authors' own computation ran.",
+    ),
 });
 
 /** The Supervisor at a checkpoint: it may continue, ask for one re-plan with a typed reason, or stop. */
@@ -204,7 +210,12 @@ export type Adapter = z.infer<typeof AdapterSchema>;
 /** The Planner's output, which may reference a reviewed adapter by id. */
 export type ProposedPlan = z.infer<typeof PlanSchema>;
 /** A plan after code resolved any reviewed adapter reference: the adapter is always the full text. */
-export type Plan = Omit<ProposedPlan, "adapter" | "seed"> & { adapter: Adapter | null; seed?: PlanSeed | null };
+export type Plan = Omit<ProposedPlan, "adapter" | "seed" | "dataset"> & {
+  adapter: Adapter | null;
+  seed?: PlanSeed | null;
+  /** A model never proposes the `workshop` source; code writes it from a frozen workshop. */
+  dataset: { name: string; source: ProposedPlan["dataset"]["source"] | Extract<ClaimContract["dataset"]["source"], { kind: "workshop" }> };
+};
 export type Submission = z.infer<typeof SubmissionSchema>;
 export type Diagnosis = z.infer<typeof DiagnosisSchema>;
 export type BlindReview = z.infer<typeof ReviewSchema>;
@@ -305,7 +316,7 @@ export const INSTRUCTIONS: Record<AgentRole, string> = {
     "Use dependency_check to see whether binary wheels exist for your requirements on the lab platform; nothing is built from source, and GPU packages (CUDA, ROCm) are refused.",
     "Data: prefer files in the repository. A download is allowed only from an administrator-allowed host and needs its SHA-256; otherwise set status blocked. When reviewedTarget lists labDataFiles, pass those exact paths: an extracted archive sits under data/extracted/, not data/.",
     "seed: when the official script already takes a random seed (a flag such as --seed, or an environment variable), name it so the approved command can be repeated with other seeds; otherwise null. Never add a seed the code does not have.",
-    "metricParser must read the number the official code prints (stdout pattern with one capture group) or writes (a JSON file under artifacts/). An adapter is a small wrapper that only calls the official code and captures its metric; it must list every difference. Never plan a rewritten approximation, a changed dataset, a subset, altered filtering, or a replacement metric.",
+    "metricParser must read the number the official code prints (stdout pattern with one capture group) or writes (a JSON file under artifacts/). An adapter is a small wrapper that only calls the official code and captures its metric; it must list every difference. Only when the official code cannot finish within the lab's memory or time may an adapter redo the part that fails, with the same computation on the same data; start that difference with `Rewrites:` and name the original file or function. Never plan a rewritten approximation, a changed dataset, a subset, altered filtering, or a replacement metric.",
     BLIND_PLANNING,
   ].join("\n"),
   lab_engineer: [
@@ -324,7 +335,7 @@ export const INSTRUCTIONS: Record<AgentRole, string> = {
     "Review one measured result independently and blind. You see the approved execution plan (method, dataset, split, preprocessing, metric and its direction, repository commit, entry point, command, environment, parser), the repository as the lab saw it, dependency and dataset receipts, command receipts and logs, the exported artifacts, the declared adapter and deviations, and the metric the lab parsed. You do not see the paper's value, any tolerance, any difference, or the Engineer's reasoning, and must not look for them or assume them.",
     "Check: the approved official command ran and exited 0; the metric came from that run's own new output (never from saved notebook output or a hard-coded number); the dataset, split, preprocessing, and metric match the plan; declared deviations and compatibility changes are acceptable.",
     "equivalence is `equivalent` only if nothing methodological changed; `partially_equivalent` for library-version, path, or wrapper differences that should not change the number; `not_equivalent` for any toy example, approximation, changed dataset, subset, altered filtering, altered algorithm, changed split, or replacement metric; `insufficient_evidence` when the receipts and logs cannot show how the number was produced.",
-    "Judge the protocol, not the number: you cannot know whether it matches the paper, and must not guess. Evaluate every listed adapter difference against the plan and the pinned repository's code, and name in concerns each one that could move the number. An adapter is project-owned code, not the authors' (reviewedAdapterId and adapterSha256 identify a reviewed one); say so in your summary. Your review is locked before code reveals the paper's value.",
+    "Judge the protocol, not the number: you cannot know whether it matches the paper, and must not guess. Evaluate every listed adapter difference against the plan and the pinned repository's code, and name in concerns each one that could move the number. An adapter is project-owned code, not the authors' (reviewedAdapterId and adapterSha256 identify a reviewed one); say so in your summary. List in rewrittenCode every part of the authors' code that such code redoes instead of calling, even when you judge it the same computation: a loop, a sampler or a metric copied into the adapter counts, and readers are shown this list. Your review is locked before code reveals the paper's value.",
   ].join("\n"),
   supervisor: [
     "You oversee a reproduction study that code runs stage by stage. You read the evidence board and answer at checkpoints.",

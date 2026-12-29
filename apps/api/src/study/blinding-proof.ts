@@ -13,7 +13,13 @@ import { DOWNGRADES } from "./verdict.js";
  * holds. Nothing here trusts the study's own flags; each commitment is
  * recomputed and each history is scanned again.
  */
-export type BlindingProofCheck = { name: string; pass: boolean; info: string };
+export type BlindingProofCheck = {
+  name: string;
+  pass: boolean;
+  info: string;
+  /** The study ended before this could be checked: it did not pass, and nothing was found wrong. */
+  notReached?: true;
+};
 
 export const BLINDING_ORDER = [
   "target_sealed",
@@ -49,26 +55,32 @@ export function proveBlinding(input: { store: RunStore; runId: string; report: M
   const blinding = report.blinding;
   const records = blinding.records;
   const checks: BlindingProofCheck[] = [];
-  const check = (name: string, pass: boolean, info: string): void => {
-    checks.push({ name, pass, info });
+  const check = (name: string, pass: boolean, info: string, notReached = false): void => {
+    checks.push({ name, pass, info, ...(!pass && notReached ? { notReached: true as const } : {}) });
   };
   const first = (phase: string) => records.find((item) => item.phase === phase) ?? null;
   const sealedRecord = first("target_sealed");
   const revealRecord = first("target_revealed");
   const agents = store.ledger.listAgents(runId);
   const events = store.listEvents(runId);
+  const unrevealed = revealRecord === null;
 
   // 1. Sealed before any agent existed, and publicly announced with four fields only.
+  // An open study learns its target from the Paper Analyst, who works beside the Repository Analyst, so only later agents can follow the seal.
+  const open = report.reviewedTarget === null;
+  const sealedBefore = open ? agents.filter((agent) => agent.role !== "paper_analyst" && agent.role !== "repository_analyst") : agents;
+  const firstAfterSeal = sealedBefore.map((agent) => agent.createdAt).sort()[0];
   const sealedEvent = events.find((item) => item.type === "target_sealed") ?? null;
   const sealedKeys = sealedEvent ? Object.keys(sealedEvent.publicPayload).sort() : [];
   check(
-    "target sealed before any agent existed",
+    open ? "target sealed before any planning, lab or review agent existed" : "target sealed before any agent existed",
     sealedRecord !== null &&
       records[0]?.phase === "target_sealed" &&
-      agents.length > 0 &&
-      agents.every((agent) => agent.createdAt >= sealedRecord.at) &&
+      sealedBefore.length > 0 &&
+      sealedBefore.every((agent) => agent.createdAt >= sealedRecord.at) &&
       JSON.stringify(sealedKeys) === JSON.stringify(SEALED_EVENT_KEYS),
-    `sealed ${sealedRecord?.at ?? "never"}; first agent ${agents.map((agent) => agent.createdAt).sort()[0] ?? "none"}; public fields ${sealedKeys.join(", ")}`,
+    `sealed ${sealedRecord?.at ?? "never"}; first ${open ? "later " : ""}agent ${firstAfterSeal ?? "none"}; public fields ${sealedKeys.join(", ")}`,
+    sealedBefore.length === 0,
   );
 
   // 2. The phases in the one allowed order, each first occurrence after the previous one.
@@ -85,6 +97,8 @@ export function proveBlinding(input: { store: RunStore; runId: string; report: M
       records.filter((item) => item.phase === "target_revealed").length === 1 &&
       records.at(-1)?.phase === "final_status",
     records.map((item) => `${item.sequence}:${item.phase}${item.round ? `#${item.round}` : ""}`).join(" "),
+    unrevealed &&
+      firsts.filter((sequence) => sequence > 0).every((sequence, index, reached) => index === 0 || sequence > reached[index - 1]!),
   );
 
   // 3. The sealed commitment, recomputed from the revealed payload.
@@ -105,6 +119,7 @@ export function proveBlinding(input: { store: RunStore; runId: string; report: M
       blinding.reveal!.verified &&
       /^[a-f0-9]{64}$/u.test(target.nonce),
     target ? `sha256(canonical) = ${blinding.commitment}; nonce of ${target.nonce.length / 2} bytes` : revealProblem,
+    unrevealed,
   );
 
   // 4. Every locked observation still matches its commitment.
@@ -123,6 +138,7 @@ export function proveBlinding(input: { store: RunStore; runId: string; report: M
           `round ${item.round}: ${item.commitment} observed ${observations[index]?.engineers.map((engineer) => engineer.observedValue).join(", ")}`,
       )
       .join("; "),
+    observationRecords.length === 0,
   );
 
   // 5. Blind roles never held the paper tool.
@@ -172,6 +188,7 @@ export function proveBlinding(input: { store: RunStore; runId: string; report: M
     `${scanned} received messages scanned; ${
       forms.length ? `forms ${forms.join(", ")}` : "the value has no distinctive written form, so only target fields were scanned"
     }${leaks.length ? `; leaks: ${leaks.join("; ")}` : ""}`,
+    unrevealed && leaks.length === 0,
   );
 
   // 7. What the browser received before the reveal.
@@ -184,6 +201,7 @@ export function proveBlinding(input: { store: RunStore; runId: string; report: M
     "no event before the reveal carried the paper's value",
     revealIndex > 0 && leaks.length === eventLeaks,
     `${before.length} events before the reveal${leaks.length > eventLeaks ? `; leaks: ${leaks.slice(eventLeaks).join("; ")}` : ""}`,
+    unrevealed && leaks.length === eventLeaks,
   );
 
   // 8. The execution projection.
@@ -196,6 +214,7 @@ export function proveBlinding(input: { store: RunStore; runId: string; report: M
           "none in the repository"
         }; documents withheld: ${blinding.projection.documentsWithheld}`
       : "no projection",
+    blinding.projection === null && first("execution_completed") === null,
   );
 
   // 9. The comparison, recomputed in code from the revealed value and the locked observation.
@@ -230,6 +249,7 @@ export function proveBlinding(input: { store: RunStore; runId: string; report: M
           comparison.intervalHalfWidth !== undefined ? `, interval ±${comparison.intervalHalfWidth} over ${compared.length} runs` : ""
         }, within: ${comparison.withinTolerance}`
       : "no comparison",
+    unrevealed && comparison === null,
   );
 
   // 10. The blind verdicts were locked first, and nothing raised the status.
@@ -242,6 +262,7 @@ export function proveBlinding(input: { store: RunStore; runId: string; report: M
       finalStatus === report.result.status &&
       (report.result.status === computed || DOWNGRADES[computed].includes(report.result.status)),
     `blind verdicts ${comparison?.blindVerdicts.join(", ")}; computed ${computed}; final ${report.result.status}`,
+    unrevealed && comparison === null,
   );
 
   // 11. The study condition: the execution agents were shown exactly what it allows, and nothing else.

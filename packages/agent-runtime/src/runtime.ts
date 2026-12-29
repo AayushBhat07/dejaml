@@ -54,6 +54,9 @@ export type AgentLimits = {
   finishOnlyTurns?: number;
 };
 
+/** Turns an agent gets to hand in its answer after its last tool call; many calls in one turn can use them all up without a warning. */
+const CLOSING_TURNS = 2;
+
 export const DEFAULT_AGENT_LIMITS: AgentLimits = {
   maxIterations: 40,
   maxToolCalls: 60,
@@ -374,6 +377,7 @@ export class BoundedAgentRuntime implements AgentRuntime {
     const started = Date.now();
     let usage = record.usage;
     let idleTurns = 0;
+    let closingTurns = 0;
     let invalidToolCalls = 0;
 
     const end = (status: AgentOutcomeStatus, result: unknown, reason: string | null): AgentOutcome => {
@@ -398,8 +402,12 @@ export class BoundedAgentRuntime implements AgentRuntime {
     try {
       for (;;) {
         if (signal.aborted) return end("cancelled", null, "cancelled");
-        const exceeded = limitExceeded(usage, limits, Date.now() - started);
+        const callsSpent = usage.toolCalls >= limits.maxToolCalls;
+        const exceeded =
+          limitExceeded(usage, limits, Date.now() - started) ??
+          (callsSpent && closingTurns >= CLOSING_TURNS ? `tool-call limit (${limits.maxToolCalls}) reached` : null);
         if (exceeded) return end("exhausted", null, exceeded);
+        if (callsSpent) closingTurns += 1;
 
         for (const message of ledger.takeMessages(agentId)) {
           const fromRole = String(message.content.fromRole ?? "agent");
@@ -430,7 +438,8 @@ export class BoundedAgentRuntime implements AgentRuntime {
           if (refusal) return end("failed", null, `request refused before it was sent: ${refusal}`);
         }
 
-        const finishOnly = (limits.finishOnlyTurns ?? 0) > 0 && limits.maxIterations - usage.iterations <= (limits.finishOnlyTurns ?? 0);
+        const finishOnly =
+          callsSpent || ((limits.finishOnlyTurns ?? 0) > 0 && limits.maxIterations - usage.iterations <= (limits.finishOnlyTurns ?? 0));
         const remainingOutput = limits.maxOutputTokens - usage.outputTokens;
         let response: Awaited<ReturnType<typeof provider.chat>>;
         try {
@@ -553,11 +562,12 @@ export class BoundedAgentRuntime implements AgentRuntime {
             continue;
           }
           usage = { ...usage, toolCalls: usage.toolCalls + 1 };
-          if (usage.toolCalls > limits.maxToolCalls) {
-            turn(call, "Not run: the tool-call limit is reached.", true);
+          const closing = call.name === FINISH || call.name === GIVE_UP;
+          if (usage.toolCalls > limits.maxToolCalls && !closing) {
+            turn(call, `Not run: the tool-call limit is reached. Call ${FINISH} now with what you have.`, true);
             continue;
           }
-          if (call.name === FINISH || call.name === GIVE_UP) {
+          if (closing) {
             const parsed = parseToolInput<unknown>(call.name === FINISH ? schema : giveUpTool.input, call.input);
             const receipt = this.#startReceipt(record, call);
             if (!parsed.success) {
@@ -754,7 +764,6 @@ function outcomeFrom(record: AgentRecord): AgentOutcome {
 
 function limitExceeded(usage: AgentUsage, limits: AgentLimits, elapsedMs: number): string | null {
   if (usage.iterations >= limits.maxIterations) return `iteration limit (${limits.maxIterations}) reached`;
-  if (usage.toolCalls >= limits.maxToolCalls) return `tool-call limit (${limits.maxToolCalls}) reached`;
   if (usage.inputTokens >= limits.maxInputTokens) return `input-token limit (${limits.maxInputTokens}) reached`;
   if (usage.outputTokens >= limits.maxOutputTokens) return `output-token limit (${limits.maxOutputTokens}) reached`;
   if (elapsedMs >= limits.maxWallMs) return `time limit (${Math.round(limits.maxWallMs / 1000)} s) reached`;

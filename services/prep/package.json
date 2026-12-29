@@ -13,7 +13,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run src",
-    "verify:docker": "node scripts/verify-prep-docker.mjs"
+    "verify:docker": "node scripts/verify-prep-docker.mjs && node scripts/verify-workshop-docker.mjs"
   },
   "dependencies": {
     "@dejaml/contracts": "0.1.0",

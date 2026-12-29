@@ -92,6 +92,29 @@ describe("analyzeRun: agent roster", () => {
     expect(end.stages.map((step) => step.state)).toEqual(Array(8).fill("done"));
   });
 
+  it("counts what a frozen workshop brought as the lab's inputs", () => {
+    const frozen = makeEvent(1, { type: "workshop_frozen", publicPayload: { packages: 32, dataFiles: 1, environmentSha256: "a" } });
+    const { preparation } = analyzeRun([frozen]);
+    expect(preparation.wheels).toEqual({ count: 32, manifestSha256: "a" });
+    expect(preparation.dataset).not.toBeNull();
+  });
+
+  it("shows a stage that failed as failed, a skipped one as skipped, and says the plan was approved", () => {
+    const upTo = until(byType("stage_started", (event) => event.publicPayload.stage === "executing"));
+    const base = upTo.at(-1)!.sequence;
+    const end = analyzeRun([
+      ...upTo,
+      makeEvent(base + 1, { type: "stage_failed", status: "failed", publicPayload: { stage: "executing" } }),
+      makeEvent(base + 2, { type: "stage_skipped", status: "progress", publicPayload: { stage: "reviewing" } }),
+      makeEvent(base + 3, { type: "study_result", status: "failed", publicPayload: { status: "failed", reasons: ["no lab"] } }),
+    ]);
+    const states = Object.fromEntries(end.stages.map((step) => [step.id, step.state]));
+    expect(states).toMatchObject({ preparing: "done", executing: "failed", reviewing: "skipped" });
+    expect(cardsOf(end.cards, "lab_engineer")[0]!.waitingReason).toBe(
+      "Did not start: the plan was approved, but the study ended before the lab was ready.",
+    );
+  });
+
   it("adds a Debugger only when an Engineer asks, and shows the Engineer blocked until it answers", () => {
     const upTo = until(byType("agent_turn", (event) => event.publicPayload.label === "engineer-1"));
     const parent = String(engineerOne.publicPayload.agentId);

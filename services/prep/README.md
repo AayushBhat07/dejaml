@@ -18,6 +18,19 @@ Data moves one way. Validated requirement strings go into zone 2. Wheels come
 out of it, and the host checks each one against its sha256 before anything
 reaches the lab.
 
+## Online workshop
+
+`Workshop` (`src/workshop.ts`) is a second use of the same egress proxy. A paper
+that cannot run as it is may be repaired in it: each command runs in its own
+unprivileged container from a digest-pinned full Python image, with a read-only
+system, CPU, memory, process and disk limits, and no network but the proxy's
+exact-name allowlist. `trial` repeats a command as the offline lab will run it.
+`inspect` compares the checkout with the original, hashes data and environment,
+and checks installed files against their package's `RECORD`, using trusted code
+from the image. `freeze` hands the three folders over; nothing can run after it.
+Here, unlike in zone 2, the repository's code does run, so no secret and no host
+folder except the workshop's own ever enters it.
+
 ## Flow
 
 Every call is for one explicit `PlatformSpec` (from `@dejaml/contracts`):

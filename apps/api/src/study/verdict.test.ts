@@ -1,7 +1,7 @@
 import { buildPlatformSpec, type ClaimContract } from "@dejaml/contracts";
 import { describe, expect, it } from "vitest";
 
-import { canonicalJson, checkMetricPattern, findLiteral, planDigest, reconcile, reviewPolicy } from "./contract.js";
+import { canonicalJson, checkExcerpt, checkMetricPattern, findLiteral, planDigest, reconcile, reviewPolicy } from "./contract.js";
 import { convertUnit, matchAllBounded, parseMetric } from "./metric.js";
 import type { PaperClaim, Plan, Review } from "./roles.js";
 import {
@@ -247,6 +247,14 @@ describe("claim contract and policy review", () => {
   });
 });
 
+describe("excerpt check", () => {
+  it("accepts a decimal that PDF extraction split apart", () => {
+    const pages = [{ pageNumber: 1, text: "SGC 71 . 9 on Citeseer" }];
+    expect(checkExcerpt({ page: 1, excerpt: "SGC 71 . 9", reportedValue: 71.9 }, pages)).toBeNull();
+    expect(checkExcerpt({ page: 1, excerpt: "SGC 71.9 on", reportedValue: 71.9 }, pages)).toBeNull();
+  });
+});
+
 describe("metric parsing", () => {
   it("reads the last stdout match and JSON keys by code", async () => {
     await expect(
@@ -279,6 +287,7 @@ describe("metric parsing", () => {
 const review = (overrides: Partial<Review> = {}): Review => ({
   verdict: "approve",
   equivalence: "equivalent",
+  rewrittenCode: [],
   summary: "ok",
   checks: [
     { name: "a", passed: true, explanation: "x" },
@@ -329,6 +338,14 @@ describe("status from evidence", () => {
       decideStatus({ ...base, contract, outcomes: [outcome(80.1, { review: review({ equivalence: "partially_equivalent" }) })] }).status,
     ).toBe("partially_reproduced");
     expect(decideStatus({ ...base, adapter: true, contract, outcomes: [outcome(80.1)] }).status).toBe("partially_reproduced");
+    for (const [repaired, why] of [
+      ["code", /the code was repaired/u],
+      ["setup", /data and packages were prepared/u],
+    ] as const) {
+      const decision = decideStatus({ ...base, repaired, contract, outcomes: [outcome(80.1)] });
+      expect(decision.status).toBe("partially_reproduced");
+      expect(decision.reasons.join(" ")).toMatch(why);
+    }
     expect(
       decideStatus({
         ...base,
@@ -356,6 +373,16 @@ describe("status from evidence", () => {
     expect(decideStatus({ ...base, revealed: { reportedValue: 50, tolerance: 2 }, contract, outcomes: [outcome(80.1)] }).status).toBe(
       "not_reproduced",
     );
+  });
+
+  it("names rewritten parts of the authors' code and caps the result, even when the Reviewer calls the run equivalent", () => {
+    const rewritten = "The main loop of table3.py; the last size depends on it.";
+    const near = decideStatus({ ...base, contract, outcomes: [outcome(80.1, { review: review({ rewrittenCode: [rewritten] }) })] });
+    expect(near.status).toBe("partially_reproduced");
+    expect(near.reasons.join(" ")).toContain(rewritten);
+    const far = decideStatus({ ...base, contract, outcomes: [outcome(10, { review: review({ rewrittenCode: [rewritten] }) })] });
+    expect(far.status).toBe("not_reproduced");
+    expect(far.reasons.join(" ")).toContain(rewritten);
   });
 
   it("never counts a failed run, an unparsed metric, or a rejected or non-equivalent review", () => {

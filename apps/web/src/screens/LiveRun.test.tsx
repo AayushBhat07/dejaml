@@ -272,6 +272,34 @@ describe("Live Run Dashboard", () => {
     );
   });
 
+  it("shows what the online workshop changed and which sites it reached", () => {
+    const report: ReportSummary = {
+      ...finalReport,
+      workshop: {
+        outcome: "frozen",
+        reasons: [],
+        summary: "Replaced removed library calls.",
+        changes: [{ path: "utils.py", kind: "outdated_api", what: "np.float to float", why: "removed in NumPy 1.24" }],
+        diff: "-np.float\n+float\n",
+        scripts: [{ purpose: "Convert the data", exitCode: 0, script: "python convert.py" }],
+        modelFiles: [],
+        packages: 31,
+        dataFiles: 1,
+        dataBytes: 2_097_152,
+        sites: [
+          { host: "pypi.org", allowed: true, bytesDown: 5_242_880 },
+          { host: "github.com", allowed: false, bytesDown: 0 },
+        ],
+      },
+    };
+    render(<LiveRun {...props} connection="closed" log={logOf(studyEvents)} report={report} />);
+    const block = screen.getByTestId("workshop");
+    expect(block.textContent).toContain("31 packages, 1 data file (2.0 MB)");
+    expect(screen.getByTestId("workshop-changes").textContent).toContain("utils.py · Outdated library call: np.float to float");
+    expect(block.textContent).toContain("github.com refused");
+    expect(screen.getByTestId("workshop-scripts").textContent).toContain("# 1. Convert the data (exit 0)\npython convert.py");
+  });
+
   it("shows repeated runs as dots with their 95% interval and the paper's value; no block in older reports", () => {
     const { unmount } = render(
       <LiveRun
@@ -287,7 +315,20 @@ describe("Live Run Dashboard", () => {
     expect(screen.getByTestId("run-spread-text").textContent).toBe(
       "78.5%, 79.5%, 80.5% · mean 79.5% · 95% prediction interval ±4.9689 · dashed line: the paper's 81.66%",
     );
+    expect(screen.queryByTestId("run-failed")).toBeNull();
     unmount();
+    const failed = render(
+      <LiveRun
+        {...props}
+        connection="closed"
+        log={logOf(studyEvents)}
+        report={{ ...finalReport, runs: { values: [100], mean: null, halfWidth: null, failed: 2 } }}
+      />,
+    );
+    expect(screen.getByTestId("run-failed").textContent).toBe(
+      "2 repeat runs failed and gave no number, so how much the result varies is unknown.",
+    );
+    failed.unmount();
     render(<LiveRun {...props} connection="closed" log={logOf(studyEvents)} report={finalReport} />);
     expect(screen.queryByTestId("run-spread")).toBeNull();
     expect(screen.queryByTestId("cost-time")).toBeNull();
@@ -509,5 +550,11 @@ describe("Live Run Dashboard: blinding", () => {
     expect(screen.getAllByTestId("review-equivalence").map((item) => item.textContent?.replace(/^\s*·\s*/u, ""))).toEqual(
       labels.slice(0, 4),
     );
+    expect(screen.queryByTestId("rewritten-code")).toBeNull();
+  });
+
+  it("says when part of the authors' code was rewritten for the run", () => {
+    render(<LiveRun {...props} log={logOf(studyEvents)} report={{ ...finalReport, rewrittenCode: ["The main loop of table3.py."] }} />);
+    expect(screen.getByTestId("rewritten-code").textContent).toContain("The main loop of table3.py.");
   });
 });

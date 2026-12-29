@@ -11,6 +11,7 @@ import type { AcquiredDataset, LabImage, OfficialEdits, PreparedDependencies } f
 import type { Submission } from "./roles.js";
 import type { ControlRerun, EarlierEdits, Study, StudyConclusion } from "./state.js";
 import { publicTargetSummary } from "./targets.js";
+import type { WorkshopRecord } from "./workshop.js";
 import { type EngineerOutcome, runValues, type StatusDecision } from "./verdict.js";
 
 export type AgentSummary = {
@@ -66,6 +67,8 @@ export type MultiAgentReport = {
   blinding: BlindingReport;
   planDigest: string | null;
   adapter: { path: string; sha256: string; why: string; source: string; differences: string[] } | null;
+  /** What the online workshop changed, downloaded and reached, when the study needed one (6.14). */
+  workshop: WorkshopRecord | null;
   policy: { outcome: string; violations: string[]; warnings: string[] } | null;
   platform: { containerPlatform: string; python: string; accelerator: string; packageIndex: string };
   labImage: LabImage | null;
@@ -108,6 +111,8 @@ export type MultiAgentReport = {
      * after the observation is locked, like `observedValue`. With one run the interval is 0.
      */
     observedValues: number[];
+    /** Repeats of the representative engineer's run that measured nothing. */
+    failedRepeats?: number;
     observedMean: number | null;
     observedStd: number | null;
     intervalHalfWidth: number | null;
@@ -202,7 +207,10 @@ function attemptFor(study: Study, outcome: EngineerOutcome): Attempt {
     number: 1,
     label: "baseline",
     command: { executable: "python", args: official.argv.slice(1), cwd: official.cwd, env: {} },
-    changes: study.planOut?.plan?.adapter ? [`adapter ${study.planOut.plan.adapter.path}`] : [],
+    changes: [
+      ...(study.planOut?.plan?.adapter ? [`adapter ${study.planOut.plan.adapter.path}`] : []),
+      ...(study.planOut?.workshop?.changes ?? []).map((item) => `workshop: ${item.path} (${item.what})`),
+    ],
     startedAt: official.startedAt,
     endedAt: official.endedAt,
     exitCode: official.exitCode,
@@ -355,6 +363,7 @@ export function buildReport(
           differences: adapter.differences,
         }
       : null,
+    workshop: study.planOut?.workshop ?? null,
     policy: study.policyOut
       ? { outcome: study.policyOut.outcome, violations: study.policyOut.violations, warnings: study.policyOut.warnings }
       : null,
@@ -391,6 +400,7 @@ export function buildReport(
       tolerance: study.revealed ? study.revealed.tolerance : open ? (ctx.contract?.tolerance ?? null) : null,
       observedValues:
         spread?.values ?? (representative?.value !== null && representative?.value !== undefined ? runValues(representative) : []),
+      failedRepeats: (representative?.repeats ?? []).filter((repeat) => repeat.value === null).length,
       observedMean: spread?.mean ?? null,
       observedStd: spread?.std ?? null,
       intervalHalfWidth: spread?.halfWidth ?? null,

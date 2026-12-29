@@ -18,8 +18,12 @@ export async function createStudyLab(study: Study, agentId: string, label: strin
   const { runId, deps, config, ctx } = study;
   // The lab mounts the execution projection: code and data unchanged, saved notebook outputs removed.
   const inputs: Array<{ hostPath: string; containerPath: string }> = [
-    { hostPath: ctx.projection?.dir ?? ctx.repository!.dir, containerPath: LAB_LAYOUT.repoDir },
+    { hostPath: ctx.repaired?.repositoryDir ?? ctx.projection?.dir ?? ctx.repository!.dir, containerPath: LAB_LAYOUT.repoDir },
   ];
+  if (ctx.repaired) {
+    inputs.push({ hostPath: ctx.repaired.environmentDir, containerPath: LAB_LAYOUT.environmentDir });
+    if (ctx.repaired.hasData) inputs.push({ hostPath: ctx.repaired.dataDir, containerPath: LAB_LAYOUT.dataDir });
+  }
   if (ctx.prepared) inputs.push({ hostPath: ctx.prepared.wheelhouseDir, containerPath: LAB_LAYOUT.wheelsDir });
   if (ctx.datasets[0]) inputs.push({ hostPath: ctx.datasets[0].root, containerPath: LAB_LAYOUT.dataDir });
   const spec = LabSpecSchema.parse({
@@ -32,7 +36,8 @@ export async function createStudyLab(study: Study, agentId: string, label: strin
     scratchDir: LAB_LAYOUT.scratchDir,
     inputs,
     resources: config.resources,
-    limits: DEFAULT_LAB_LIMITS,
+    // A repaired environment is copied into the lab whole, with its CPU build of any deep-learning framework.
+    limits: ctx.repaired ? { ...DEFAULT_LAB_LIMITS, maxScratchMb: 8_192 } : DEFAULT_LAB_LIMITS,
   });
   let handle;
   try {
@@ -60,6 +65,8 @@ export async function createStudyLab(study: Study, agentId: string, label: strin
   return lab;
 }
 
+const COPY_TREE = ["python", "-I", "-S", "-c", "import shutil, sys; shutil.copytree(sys.argv[1], sys.argv[2], symlinks=True)"];
+
 /** The orchestrator prepares the lab; the Engineer starts only after this. */
 export async function setUpLab(
   study: Study,
@@ -79,19 +86,7 @@ export async function setUpLab(
   };
   // An open lab always works on a writable copy; the approved command then runs from it.
   if (contract.command.cwd === LAB_LAYOUT.workRepo || openLab) {
-    await must(
-      [
-        "python",
-        "-I",
-        "-S",
-        "-c",
-        "import shutil, sys; shutil.copytree(sys.argv[1], sys.argv[2], symlinks=True)",
-        LAB_LAYOUT.repoDir,
-        LAB_LAYOUT.workRepo,
-      ],
-      "copy repository",
-      "failed",
-    );
+    await must([...COPY_TREE, LAB_LAYOUT.repoDir, LAB_LAYOUT.workRepo], "copy repository", "failed");
   }
   if (adapter) {
     // Scanned again at the moment it enters the lab.
@@ -101,7 +96,9 @@ export async function setUpLab(
     // Kept so an open lab's edit record can show what the Engineer changed in it.
     lab.adapter = { path: adapter.path, content: adapter.content };
   }
-  if (ctx.prepared?.installerWheel) {
+  if (ctx.repaired) {
+    await must([...COPY_TREE, LAB_LAYOUT.environmentDir, LAB_LAYOUT.venv], "copy environment", "failed", 900);
+  } else if (ctx.prepared?.installerWheel) {
     const commands = offlineInstallCommands({
       wheelhouse: `${LAB_LAYOUT.workdir}/${LAB_LAYOUT.wheelsDir}`,
       venv: LAB_LAYOUT.venv,
@@ -123,7 +120,9 @@ export async function setUpLab(
   try {
     lab.environment = {
       python: (JSON.parse(inspect.stdoutTail) as { python: string }).python,
-      distributions: (ctx.prepared?.packages ?? []).map((item) => ({ name: item.name, version: item.version })),
+      distributions: (ctx.prepared?.packages ?? study.prepOut?.dependencies?.packages ?? study.planOut?.workshop?.packages ?? []).map(
+        (item) => ({ name: item.name, version: item.version }),
+      ),
     };
   } catch {
     lab.environment = { python: null, distributions: [] };
@@ -139,7 +138,7 @@ export async function setUpLab(
   event(
     "lab_ready",
     "completed",
-    `${lab.label}'s lab is ready: repository, ${ctx.prepared ? `${ctx.prepared.packages.length} packages installed offline` : "standard library only"}, Python ${lab.environment.python ?? "unknown"}`,
+    `${lab.label}'s lab is ready: repository, ${ctx.prepared ? `${ctx.prepared.packages.length} packages installed offline` : ctx.repaired ? "the frozen workshop environment" : "standard library only"}, Python ${lab.environment.python ?? "unknown"}`,
     {
       engineer: lab.label,
       imageId: lab.imageId,
@@ -221,6 +220,44 @@ export function restoreLabs(study: Study, engineers: EngineerRecord[]): void {
       destroyed: true,
     });
   }
+}
+
+/** Empties the writable area but for the named entries, then copies the checkout again. A copied checkout can hold read-only folders. */
+export const RESET_WORK = [
+  "import os, shutil, sys",
+  "work, source, target, keep = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]",
+  "for name in os.listdir(work):",
+  "    path = os.path.join(work, name)",
+  "    if name in keep: continue",
+  "    if os.path.islink(path) or not os.path.isdir(path):",
+  "        os.remove(path)",
+  "        continue",
+  "    os.chmod(path, 0o755)",
+  "    for base, dirs, _ in os.walk(path):",
+  "        for item in dirs:",
+  "            if not os.path.islink(os.path.join(base, item)): os.chmod(os.path.join(base, item), 0o755)",
+  "    shutil.rmtree(path)",
+  "if source != '-': shutil.copytree(source, target, symlinks=True)",
+].join("\n");
+
+/** Puts a locked lab's writable area back as `setUpLab` left it, so a repeat never sees what an earlier run wrote. */
+export async function resetWorkspace(study: Study, lab: EngineerLab, contract: ClaimContract, keep: string[]): Promise<boolean> {
+  const at = (path: string): string => `${LAB_LAYOUT.workdir}/${path}`;
+  const source = contract.command.cwd === LAB_LAYOUT.workRepo ? at(LAB_LAYOUT.repoDir) : "-";
+  const record = await runInLab(
+    study.ctx,
+    lab,
+    orchestratorActor(),
+    ["python", "-I", "-S", "-c", RESET_WORK, at(LAB_LAYOUT.scratchDir), source, at(LAB_LAYOUT.workRepo), ".venv", ...keep],
+    LAB_LAYOUT.workdir,
+    {},
+    600,
+  );
+  if (record.exitCode !== 0) return false;
+  if (lab.adapter) {
+    await study.deps.labs.writeScratchFile(lab.labId, lab.adapter.path, lab.adapter.content, lab.commands.length + 1);
+  }
+  return true;
 }
 
 /** Copies a lab directory onto another (optionally emptying the target first), as the orchestrator. */

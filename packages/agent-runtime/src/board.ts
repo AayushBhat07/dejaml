@@ -80,6 +80,8 @@ export const BOARD_VISIBILITY: Record<AgentRole, readonly BoardKind[] | "all"> =
     "plan",
     "claim_contract",
     "policy_block",
+    // The frozen workshop repair, posted by code (6.14).
+    "adapter_record",
   ],
   debugger: ["paper_claim", "repository_mapping", "dependency_manifest", "dataset_receipt", "plan", "claim_contract", "command_receipt"],
   independent_reviewer: [

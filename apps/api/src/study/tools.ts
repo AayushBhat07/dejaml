@@ -16,6 +16,7 @@ import { z } from "zod";
 import type { StudyContext } from "./context.js";
 import { labTools } from "./lab-tools.js";
 import { projectRepository } from "./projection.js";
+import { workshopTools } from "./workshop.js";
 import { MAX_READ_BYTES, MAX_SEARCH_MATCHES, ok, RelativePathInput } from "./tool-helpers.js";
 
 /**
@@ -132,7 +133,8 @@ async function searchTree(root: string, start: string, needle: string): Promise<
 /** The execution projection agents read (notebook outputs stripped), never the original checkout. */
 function requireRepository(ctx: StudyContext): { dir: string } {
   if (!ctx.repository || !ctx.projection) throw new ToolDenied("the repository has not been acquired yet");
-  return { dir: ctx.projection.dir };
+  // After a workshop, the repaired checkout is what the lab ran.
+  return { dir: ctx.repaired?.repositoryDir ?? ctx.projection.dir };
 }
 
 // ---------------------------------------------------------------------------
@@ -142,7 +144,14 @@ export function buildStudyTools(
   ctx: StudyContext,
   agent: { agentId: string; role: AgentRole; grants: readonly string[] },
 ): ToolDefinition[] {
-  const all: ToolDefinition[] = [boardRead(ctx), ...paperTools(ctx), ...repositoryTools(ctx), dependencyDiscover(ctx), ...labTools(ctx)];
+  const all: ToolDefinition[] = [
+    boardRead(ctx),
+    ...paperTools(ctx),
+    ...repositoryTools(ctx),
+    dependencyDiscover(ctx),
+    ...labTools(ctx),
+    ...workshopTools(ctx),
+  ];
   const granted = new Set(agent.grants);
   return all.filter((tool) => granted.has(tool.name));
 }
@@ -197,9 +206,37 @@ function boardRead(_ctx: StudyContext): ToolDefinition {
         author: `${entry.authorRole}${entry.authorAgentId ? ` ${entry.authorAgentId}` : ""}`,
         payload: entry.payload,
       }));
-      return ok(`Read ${view.length} board entries`, view.length ? view : "No entries yet.");
+      return ok(`Read ${view.length} board entries`, view.length ? fitBoard(view) : "No entries yet.");
     },
   });
+}
+
+/** Leaves room under the runtime's cut of 16,000 characters, which would drop the newest entries whole. */
+const BOARD_CHARS = 14_000;
+
+/** A board too long for one read keeps every entry and shortens the longest payloads, saying how to read them whole. */
+export function fitBoard<T extends { payload: unknown }>(view: T[]): unknown {
+  const sizes = view.map((entry) => JSON.stringify(entry.payload).length);
+  const total = JSON.stringify(view).length;
+  if (total <= BOARD_CHARS) return view;
+  let room = BOARD_CHARS - (total - sizes.reduce((sum, size) => sum + size, 0)) - 60 * view.length;
+  let left = view.length;
+  let limit = 0;
+  // Short payloads stay whole; what they do not use goes to the long ones.
+  for (const size of [...sizes].sort((a, b) => a - b)) {
+    limit = Math.max(100, Math.floor(room / left));
+    if (size > limit) break;
+    room -= size;
+    left -= 1;
+  }
+  return {
+    note: "Too long for one read, so the longest payloads are shortened. Read one whole with `kinds` and `key`.",
+    entries: view.map((entry, index) =>
+      sizes[index]! <= limit
+        ? entry
+        : { ...entry, payload: { shortened: JSON.stringify(entry.payload).slice(0, limit), characters: sizes[index] } },
+    ),
+  };
 }
 
 function paperTools(ctx: StudyContext): ToolDefinition[] {

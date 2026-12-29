@@ -1,14 +1,24 @@
-import { chmod, chown, copyFile, lstat, mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
+import { chmod, chown, copyFile, lstat, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { PlatformSpec } from "@dejaml/contracts";
 import type { ContainerRuntime, RuntimeCommandResult } from "@dejaml/lab-manager";
 
+import {
+  CLEANUP_OUTPUT_BYTES,
+  listLabelled,
+  mountArgument,
+  PROXY_ALIAS,
+  PROXY_PORT,
+  readProxyLog,
+  removeTopology,
+  startEgress,
+} from "./egress.js";
 import { PrepError, type PrepCleanupReceipt } from "./errors.js";
 import type { PrepContainerIdentity } from "./identity.js";
 import type { PrepPolicy } from "./policy.js";
 import type { OrphanCleanupReceipt, PrepImageIdentity } from "./prep-types.js";
-import { parseProxyLog, tail, type ProxyLogEntry } from "./report.js";
+import { tail, type ProxyLogEntry } from "./report.js";
 import type { ResolverSelector } from "./resolver-selection.js";
 import { assertFreeSpace, QuotaWatcher, type FreeSpaceProbe } from "./space.js";
 import {
@@ -24,22 +34,10 @@ import {
   type WorkerRun,
 } from "./topology.js";
 
-export const PROXY_ALIAS = "egress";
-export const PROXY_PORT = 3128;
-const PROXY_SCRIPT_TARGET = "/opt/dejaml/egress_proxy.py";
 const CA_TARGET = "/etc/dejaml/ca-bundle.pem";
 const MAX_CA_BYTES = 4 * 1024 * 1024;
-const PROXY_IDLE_TIMEOUT_S = 60;
 /** Extra proxy budget on top of maxTotalBytes for index pages, metadata and TLS overhead. */
 const PROXY_OVERHEAD_BYTES = 128 * 1024 * 1024;
-const CLEANUP_OUTPUT_BYTES = 64 * 1024;
-
-function mountArgument(source: string, target: string, readonly: boolean): string {
-  if (source.includes(",") || target.includes(",")) {
-    throw new PrepError("runtime_error", "mount paths must not contain commas");
-  }
-  return `type=bind,src=${source},dst=${target}${readonly ? ",readonly" : ""}`;
-}
 
 /**
  * The preparation sandbox: an internal network whose only way out is the
@@ -123,26 +121,23 @@ export class PrepSandbox {
       topology.tempDir = await mkdtemp(join(this.#workRoot, `${prepId}-`));
       await this.#selector.select(topology, platform, signals);
       await this.#prepareTempDir(topology);
-      await this.#startNetworkAndProxy(topology, signals);
+      await startEgress(this.#runtime, topology, signals, {
+        identity: this.#identity,
+        proxyScriptPath: this.#proxyScriptPath,
+        budgetBytes: this.#policy.maxTotalBytes + PROXY_OVERHEAD_BYTES,
+      });
       value = await body(topology, signals);
       checkAborted(signals);
     } catch (error) {
       failure = error;
     }
-    const cleanup = await this.#cleanup(topology);
+    const cleanup = await removeTopology(this.#runtime, topology);
     if (failure !== undefined || value === undefined) {
       const error = toPrepError(failure, signals);
       error.cleanup = cleanup;
       throw error;
     }
     return { ...value, cleanup };
-  }
-
-  async #docker(args: string[], signals: CallSignals | null, what: string, maxOutputBytes = 256 * 1024): Promise<RuntimeCommandResult> {
-    const result = await this.#runtime.docker(args, signals ? { signal: signals.signal, maxOutputBytes } : { maxOutputBytes });
-    if (signals && (result.aborted || signals.signal.aborted)) throw toPrepError(undefined, signals);
-    if (result.exitCode !== 0) throw dockerFailure(what, result.stderr.text);
-    return result;
   }
 
   async #prepareTempDir(topology: Topology): Promise<void> {
@@ -170,73 +165,6 @@ export class PrepSandbox {
       await copyFile(this.#policy.caBundlePath, join(inDir, "ca-bundle.pem"));
       await chmod(join(inDir, "ca-bundle.pem"), 0o444);
     }
-  }
-
-  async #startNetworkAndProxy(topology: Topology, signals: CallSignals): Promise<void> {
-    const image = topology.image as PrepImageIdentity;
-    const script = await realpath(this.#proxyScriptPath).catch(() => null);
-    const scriptStat = script ? await lstat(script) : null;
-    if (!script || !scriptStat?.isFile()) throw new PrepError("runtime_error", "egress proxy script not found");
-
-    await this.#docker(["network", "create", "--internal", ...topologyLabels(topology), topology.network], signals, "network create");
-    topology.networkCreated = true;
-
-    const budget = this.#policy.maxTotalBytes + PROXY_OVERHEAD_BYTES;
-    topology.containers.push(topology.proxy);
-    await this.#docker(
-      [
-        "create",
-        "--name",
-        topology.proxy,
-        "--pull",
-        "never",
-        "--platform",
-        image.platform,
-        ...topologyLabels(topology),
-        "--network",
-        "bridge",
-        ...hardeningArgs(this.#identity),
-        "--pids-limit",
-        "64",
-        "--memory",
-        "128m",
-        "--memory-swap",
-        "128m",
-        "--cpus",
-        "0.5",
-        "--mount",
-        mountArgument(script, PROXY_SCRIPT_TARGET, true),
-        "--entrypoint",
-        "python",
-        image.digestReference,
-        "-I",
-        "-u",
-        PROXY_SCRIPT_TARGET,
-        "--listen",
-        `0.0.0.0:${PROXY_PORT}`,
-        ...topology.index.allowedHosts.flatMap((host) => ["--allow", host]),
-        "--budget-bytes",
-        String(budget),
-        "--idle-timeout",
-        String(PROXY_IDLE_TIMEOUT_S),
-      ],
-      signals,
-      "egress proxy create",
-    );
-    await this.#docker(
-      ["network", "connect", "--alias", PROXY_ALIAS, topology.network, topology.proxy],
-      signals,
-      "egress proxy network connect",
-    );
-    await this.#docker(["start", topology.proxy], signals, "egress proxy start");
-
-    for (let attempt = 0; attempt < 80; attempt += 1) {
-      const logs = await this.#runtime.docker(["logs", topology.proxy], { signal: signals.signal, maxOutputBytes: 64 * 1024 });
-      checkAborted(signals);
-      if (parseProxyLog(logs.stdout.text).some((entry) => entry.event === "listening")) return;
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
-    throw new PrepError("runtime_error", "egress proxy did not start");
   }
 
   async runWorker(
@@ -357,83 +285,19 @@ export class PrepSandbox {
     return { result, stderrTail: tail(combined), oomKilled };
   }
 
-  async proxyLog(topology: Topology): Promise<ProxyLogEntry[]> {
-    const logs = await this.#runtime.docker(["logs", topology.proxy], { maxOutputBytes: 4 * 1024 * 1024 });
-    return parseProxyLog(logs.stdout.text).filter((entry) => entry.event !== "listening");
-  }
-
-  async #listLabelled(args: string[]): Promise<string[]> {
-    const result = await this.#runtime.docker(args, { maxOutputBytes: CLEANUP_OUTPUT_BYTES });
-    if (result.exitCode !== 0) throw new PrepError("runtime_error", `docker ${args.slice(0, 2).join(" ")} failed`);
-    return result.stdout.text
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((line) => line !== "");
-  }
-
-  /** Always runs, on every exit path, without the (possibly aborted) call signal. */
-  async #cleanup(topology: Topology): Promise<PrepCleanupReceipt> {
-    const containersRemoved: string[] = [];
-    for (const name of [...topology.containers].reverse()) {
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        const result = await this.#runtime
-          .docker(["rm", "--force", "--volumes", name], { maxOutputBytes: CLEANUP_OUTPUT_BYTES })
-          .catch(() => null);
-        if (result && (result.exitCode === 0 || /No such container/u.test(result.stderr.text))) {
-          containersRemoved.push(name);
-          break;
-        }
-      }
-    }
-    let networkRemoved = !topology.networkCreated;
-    if (topology.networkCreated) {
-      for (let attempt = 0; attempt < 3 && !networkRemoved; attempt += 1) {
-        const result = await this.#runtime
-          .docker(["network", "rm", topology.network], { maxOutputBytes: CLEANUP_OUTPUT_BYTES })
-          .catch(() => null);
-        networkRemoved = result !== null && (result.exitCode === 0 || /not found/u.test(result.stderr.text));
-        if (!networkRemoved) await new Promise((resolve) => setTimeout(resolve, 200));
-      }
-    }
-    let tempRemoved = topology.tempDir === "";
-    if (topology.tempDir !== "") {
-      await rm(topology.tempDir, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
-      tempRemoved = (await lstat(topology.tempDir).catch(() => null)) === null;
-    }
-    let verifiedAbsent = false;
-    try {
-      const containers = await this.#listLabelled([
-        "ps",
-        "--all",
-        "--filter",
-        `label=${PREP_LABEL}=${topology.prepId}`,
-        "--format",
-        "{{.Names}}",
-      ]);
-      const networks = await this.#listLabelled([
-        "network",
-        "ls",
-        "--filter",
-        `label=${PREP_LABEL}=${topology.prepId}`,
-        "--format",
-        "{{.Name}}",
-      ]);
-      verifiedAbsent = containers.length === 0 && networks.length === 0;
-    } catch {
-      verifiedAbsent = false;
-    }
-    return { prepId: topology.prepId, containersRemoved, networkRemoved, tempRemoved, verifiedAbsent };
+  proxyLog(topology: Topology): Promise<ProxyLogEntry[]> {
+    return readProxyLog(this.#runtime, topology);
   }
 
   /** Remove every container, network and temp directory left by earlier preparations. */
   async cleanupOrphans(): Promise<OrphanCleanupReceipt> {
-    const containers = await this.#listLabelled(["ps", "--all", "--filter", `label=${PREP_LABEL}`, "--format", "{{.Names}}"]);
+    const containers = await listLabelled(this.#runtime, ["ps", "--all", "--filter", `label=${PREP_LABEL}`, "--format", "{{.Names}}"]);
     const containersRemoved: string[] = [];
     for (const name of containers) {
       const result = await this.#runtime.docker(["rm", "--force", "--volumes", name], { maxOutputBytes: CLEANUP_OUTPUT_BYTES });
       if (result.exitCode === 0) containersRemoved.push(name);
     }
-    const networks = await this.#listLabelled(["network", "ls", "--filter", `label=${PREP_LABEL}`, "--format", "{{.Name}}"]);
+    const networks = await listLabelled(this.#runtime, ["network", "ls", "--filter", `label=${PREP_LABEL}`, "--format", "{{.Name}}"]);
     const networksRemoved: string[] = [];
     for (const name of networks) {
       const result = await this.#runtime.docker(["network", "rm", name], { maxOutputBytes: CLEANUP_OUTPUT_BYTES });
@@ -447,8 +311,8 @@ export class PrepSandbox {
       tempDirsRemoved += 1;
     }
     const verifiedAbsent =
-      (await this.#listLabelled(["ps", "--all", "--filter", `label=${PREP_LABEL}`, "--format", "{{.Names}}"])).length === 0 &&
-      (await this.#listLabelled(["network", "ls", "--filter", `label=${PREP_LABEL}`, "--format", "{{.Name}}"])).length === 0;
+      (await listLabelled(this.#runtime, ["ps", "--all", "--filter", `label=${PREP_LABEL}`, "--format", "{{.Names}}"])).length === 0 &&
+      (await listLabelled(this.#runtime, ["network", "ls", "--filter", `label=${PREP_LABEL}`, "--format", "{{.Name}}"])).length === 0;
     return { containersRemoved, networksRemoved, tempDirsRemoved, verifiedAbsent };
   }
 }

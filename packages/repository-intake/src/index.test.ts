@@ -86,6 +86,29 @@ describe("GitHub repository discovery", () => {
     ]);
   });
 
+  it("reads links printed without a scheme or broken at a hyphen", () => {
+    const [bare, wrapped, ...rest] = discoverGithubRepositories(
+      paperWithPages(["Code at github.com/stanfordmlgroup/ngboost. Mail me@github.com/a/b.", "https://github.com/cure-lab/LTSF-\nLinear"]),
+    );
+    expect(bare?.repositoryUrl).toBe("https://github.com/stanfordmlgroup/ngboost");
+    expect(wrapped?.repositoryUrl).toBe("https://github.com/cure-lab/LTSF-Linear");
+    expect(rest).toEqual([]);
+  });
+
+  it("reads links the PDF splits after the scheme or after the owner", () => {
+    const found = discoverGithubRepositories(
+      paperWithPages([
+        "website, https: //github.com/ChangWeiTan/MultiRocket . All",
+        "https://\ngithub.com/a/b, https://github.com/c/\nd-e.",
+      ]),
+    );
+    expect(found.map((item) => item.repositoryUrl)).toEqual([
+      "https://github.com/ChangWeiTan/MultiRocket",
+      "https://github.com/a/b",
+      "https://github.com/c/d-e",
+    ]);
+  });
+
   it("rejects credentials, lookalike hosts, and non-repository GitHub paths", () => {
     for (const url of [
       "https://token@github.com/owner/repo",

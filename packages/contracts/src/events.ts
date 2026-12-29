@@ -89,11 +89,18 @@ export const RUN_EVENT_TYPES = [
   "run_resumed",
   "stage_resumed",
   "stage_started",
+  "stage_failed",
+  "stage_skipped",
   "study_cleanup",
   "study_result",
   "study_team",
   "target_revealed",
   "target_sealed",
+  "workshop_command",
+  "workshop_frozen",
+  "workshop_opened",
+  "workshop_refused",
+  "workshop_trial",
 ] as const;
 export type RunEventType = (typeof RUN_EVENT_TYPES)[number];
 

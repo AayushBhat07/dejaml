@@ -80,6 +80,7 @@ export async function cleanUpStudy(study: Study): Promise<MultiAgentReport["clea
     leftoverNetworks: leaks.networks,
     liveAgents,
     verified:
+      study.workshopClean &&
       labReceipts.every((receipt) => receipt.verifiedAbsent) &&
       dependenciesRemoved &&
       datasetsRemoved &&

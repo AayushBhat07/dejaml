@@ -146,6 +146,40 @@ describe("HttpRunClient streaming", () => {
   });
 });
 
+describe("HttpRunClient report", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("asks again while the finished study's report is still being saved, and only then", async () => {
+    vi.useFakeTimers();
+    const client = new HttpRunClient("/api");
+    const saved = () => Response.json({ study: { schemaVersion: 1, result: { status: "partially_reproduced" } } });
+    const fetchStub = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("{}", { status: 409 }))
+      .mockImplementation(async () => saved());
+    vi.stubGlobal("fetch", fetchStub);
+    const pending = client.reportSummary("run_x");
+    await vi.advanceTimersByTimeAsync(500);
+    await pending;
+    expect(fetchStub).toHaveBeenCalledTimes(2);
+
+    const missing = vi.fn(async () => new Response("{}", { status: 404 }));
+    vi.stubGlobal("fetch", missing);
+    expect(await client.reportSummary("run_x")).toBeNull();
+    expect(missing).toHaveBeenCalledTimes(1);
+
+    const never = vi.fn(async () => new Response("{}", { status: 409 }));
+    vi.stubGlobal("fetch", never);
+    const given = client.reportSummary("run_x");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await given).toBeNull();
+    expect(never).toHaveBeenCalledTimes(20);
+  });
+});
+
 describe("summarizeReport: cost, time and runs", () => {
   it("reads the study's usage, timing and runs, and leaves them null in older reports", () => {
     const summary = summarizeReport({
@@ -164,7 +198,7 @@ describe("summarizeReport: cost, time and runs", () => {
       outputTokens: 5,
       modelCalls: 3,
     });
-    expect(summary?.runs).toEqual({ values: [0.8, 0.82, 0.81], mean: 0.81, halfWidth: 0.05 });
+    expect(summary?.runs).toEqual({ values: [0.8, 0.82, 0.81], mean: 0.81, halfWidth: 0.05, failed: 0 });
     const older = summarizeReport({ study: { result: { observedValue: 0.8 } } });
     expect(older?.costTime).toBeNull();
     expect(older?.runs).toBeNull();
@@ -246,9 +280,11 @@ describe("summarizeReport", () => {
       verdict: "reproduced_within_tolerance",
       checks: [{ name: "approved command", passed: true, explanation: "ran" }],
       hypotheses: [],
+      rewrittenCode: [],
       reviews: [{ engineer: "engineer-1", verdict: "approve", equivalence: "partially_equivalent", summary: "ok", concerns: [] }],
       costTime: null,
       runs: null,
+      workshop: null,
     });
     expect(JSON.stringify(summary)).not.toContain("never read");
     expect(summarizeReport(null)).toBeNull();

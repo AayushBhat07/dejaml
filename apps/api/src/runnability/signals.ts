@@ -352,9 +352,19 @@ export function assessSignals(input: {
     }
     return false;
   };
+  // `data/imagenet/` in the repository itself is what the authors shipped (often saved predictions), not the dataset.
+  const shippedFolders = [
+    ...new Set(
+      repo.files
+        .filter((file) => file.bytes > 0 && (DATA_EXTENSIONS.test(file.path) || /\.(json|jsonl|txt)$/iu.test(file.path)))
+        .map((file) => file.path.slice(0, file.path.lastIndexOf("/") + 1))
+        .filter((folder) => folder && HEAVY_DATASETS.some(([pattern]) => pattern.test(folder))),
+    ),
+  ];
+  const withoutShipped = (text: string): string => shippedFolders.reduce((rest, folder) => rest.replaceAll(folder, ""), text);
   for (const [pattern, name] of HEAVY_DATASETS) {
     const inCode = [...repo.texts.entries()].find(
-      ([path, text]) => (isCode(path) || /\.(ya?ml|json|cfg|toml|sh)$/iu.test(path)) && usedFor(pattern, text),
+      ([path, text]) => (isCode(path) || /\.(ya?ml|cfg|toml|sh)$/iu.test(path)) && usedFor(pattern, withoutShipped(text)),
     );
     if (inCode) {
       repoHeavy.push(name);
@@ -391,7 +401,7 @@ export function assessSignals(input: {
       id: "dataset",
       label: "Dataset",
       status: "ok",
-      detail: `The repository ships ${bundled.length} data file(s), so nothing has to be downloaded.`,
+      detail: `The repository ships ${bundled.length} data file(s), so ${hosts.length > 0 || downloaders.length > 0 ? "some experiments may need no download" : "nothing has to be downloaded"}.`,
       evidence: bundled.map((file) => file.path),
     });
   } else if (allowedHosts.length > 0) {

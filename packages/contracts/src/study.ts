@@ -84,6 +84,8 @@ export const StageRetryReasonSchema = z.enum([
   "reviewer_rejected_replan",
   /** The deterministic plan review refused the plan as unusable (never a policy block); opt-in, once. */
   "plan_refused_replan",
+  /** The ordinary route could not run an open paper; it is repaired once in the online workshop (6.14). */
+  "workshop_repair",
   "transient_provider_error",
   "operator_request",
 ]);
@@ -160,6 +162,14 @@ export const ClaimContractSchema = z.object({
         kind: z.literal("package"),
         package: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/u),
         path: z.string().min(1).max(300),
+      }),
+      /** A checkout, data and environment repaired in the online workshop and frozen by hash (6.14). */
+      z.object({
+        kind: z.literal("workshop"),
+        repositorySha256: Sha256,
+        dataSha256: Sha256,
+        environmentSha256: Sha256,
+        diffSha256: Sha256,
       }),
     ]),
   }),

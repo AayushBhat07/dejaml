@@ -163,7 +163,9 @@ export function valueForms(value: number, unit: Unit | null = null, mode: "detec
 
 function formPattern(form: string): RegExp {
   // A whole number token: not part of a longer number or a version string such as 0.10.0.
-  return new RegExp(`(?<![0-9.])${form.replace(/[.-]/gu, "\\$&")}(?![0-9]|\\.[0-9])`, "u");
+  // PDF text often splits a decimal (`0 . 98`), which gives the value away just the same.
+  const digits = form.replace("-", "\\-").replace(".", "(?:\\.|\\s+\\.\\s*)");
+  return new RegExp(`(?<![0-9.])${digits}(?![0-9]|\\.[0-9])`, "u");
 }
 
 /** The first form of `value` found in `text`, or null. */
@@ -239,7 +241,9 @@ export function riggedAdapter(source: string): string | null {
 export type MetricDirection = "higher_is_better" | "lower_is_better";
 
 export function metricDirection(name: string): MetricDirection {
-  return /loss|error|rmse|mse|mae|perplexity|distance|regret|wer|cer\b/iu.test(name) ? "lower_is_better" : "higher_is_better";
+  return /loss|error|rmse|mse|mae|nll|negative log|crps|brier|perplexity|distance|regret|wer|cer\b/iu.test(name)
+    ? "lower_is_better"
+    : "higher_is_better";
 }
 
 export type ExecutionClaim = {
