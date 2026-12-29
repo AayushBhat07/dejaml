@@ -9,6 +9,11 @@ in [docs/phases/](docs/phases/).
 
 ### Added
 
+- Start page under the upload form: how a study works, real results on their own
+  scales, which papers work, what happens to an upload, common questions, a
+  footer, and privacy, terms and page-not-found pages.
+- Detailed exploded lab drawing. Picking a layer numbers its parts and explains
+  each one.
 - Exploded lab interface: New Study and the live run are built around a line
   drawing of the disposable lab whose layers follow the study's own events. It
   is the default study view; the Research Campus and Dashboard stay available.

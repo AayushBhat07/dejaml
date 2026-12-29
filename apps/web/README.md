@@ -28,7 +28,13 @@ New Study and the live run share one drawing: the disposable lab, taken apart in
 - The runs layer has one block per engineer. A running block's height follows its share of the CPU limit from lab telemetry; it is not a progress bar.
 - The bar on the paper is its number: solid while sealed, open after `target_revealed`.
 
+- Picking a layer numbers its parts in the drawing and lists what each does (`LAYER_PARTS`). A layer's parts are drawn only once it is real; New Study's drawing is marked as an illustration and shows them all.
+
 The drawing is a plain 2D canvas (`src/components/lab/draw.ts`) with real text labels beside it (under it below 820 px). It redraws only while something moves, and honours reduced motion.
+
+## The start page
+
+Under the form, `src/components/home/` explains the product: five steps beside the same drawing, results from three real studies, supported papers, what happens to an upload, and questions. `src/screens/InfoPage.tsx` holds `/privacy`, `/terms` and the page-not-found text; update the first two whenever what the server stores or sends changes. External links live in `src/lib/site-links.ts`. None of this shows during a study.
 
 ## The Research Campus
 

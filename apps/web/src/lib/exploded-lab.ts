@@ -28,6 +28,41 @@ export type ExplodedLabModel = {
   running: boolean;
   /** The paper's number, once the study revealed it. */
   revealed: boolean;
+  /** Describes labs in general, not one study: every part is drawn, and nothing is claimed to exist yet. */
+  illustration?: boolean;
+};
+
+/** What each layer is made of, numbered as in the drawing. True of every lab, so it never needs an event. */
+export const LAYER_PARTS: Record<LayerId, Array<{ name: string; text: string }>> = {
+  paper: [
+    { name: "The number", text: "Sealed under a hash before any agent starts, and opened only for the final comparison." },
+    { name: "The text", text: "Read page by page, so every quote points back to its page." },
+  ],
+  network: [
+    { name: "The lid", text: "The lab is created with no network at all, not with a firewall that could be opened." },
+    { name: "The unplugged cable", text: "The experiment cannot download, upload or call anything." },
+    { name: "The bolts", text: "The setting is fixed when the lab is made. A running command cannot change it." },
+  ],
+  system: [
+    { name: "The glass", text: "The system files can be read but not changed." },
+    { name: "The dials", text: "Limits on CPU, memory, number of processes and time." },
+    { name: "The lock", text: "Commands run as an ordinary user with every extra privilege removed." },
+  ],
+  runs: [
+    { name: "One machine per engineer", text: "Each engineer works in a separate lab and cannot see the others." },
+    { name: "The command", text: "The one the approved plan names, with its output recorded." },
+    { name: "The meter", text: "While a study runs, the lit bars are the share of the CPU limit in use." },
+  ],
+  inputs: [
+    { name: "The packages", text: "Downloaded before the lab exists, each checked against its hash." },
+    { name: "The dataset", text: "Fetched from an approved host before the run, with its hash on record." },
+    { name: "The tray", text: "Everything the experiment may use is here before it starts." },
+  ],
+  image: [
+    { name: "The layers", text: "A small Linux system, the same for every run." },
+    { name: "Python", text: "The version the plan asks for." },
+    { name: "The stamp", text: "The image is pinned by its digest, so it cannot change unnoticed." },
+  ],
 };
 
 const DEAD = new Set<LabCard["state"]>(["removed", "cleanup_failed"]);
@@ -189,5 +224,6 @@ export function plannedLab(chosen: boolean, starting = false): ExplodedLabModel 
     openness: starting ? 0.08 : chosen ? 0.62 : 0.8,
     running: false,
     revealed: false,
+    illustration: true,
   };
 }

@@ -172,7 +172,7 @@ export function NewStudy({
         </p>
       </div>
 
-      <div className="hero-form stack">
+      <div className="hero-form stack" id="new-study">
         <h2>New study</h2>
         <FileDrop onFile={choose} disabled={starting} compact={paper !== null} />
         {checking ? <p className="muted small">Checking the file…</p> : null}
@@ -323,16 +323,6 @@ export function NewStudy({
 
       <div className="hero-lab">
         <ExplodedLab model={plannedLab(paper !== null, starting)} label="The lab your paper will run in" />
-        <h2 className="hero-scope-title">What works today</h2>
-        <ul className="scope-list">
-          <li>Text-readable PDFs up to 20 MB. Scanned papers are not supported.</li>
-          <li>The paper must link a public GitHub repository, or you can name one in the form.</li>
-          <li>
-            Reviewed cases name the claim to study. Every paper goes to a team of separate agents: analysts, a planner, independent
-            engineers in their own offline labs, and reviewers who never see the engineers' reasoning.
-          </li>
-          <li>Unsupported papers end as Inconclusive rather than guessing.</li>
-        </ul>
       </div>
     </section>
   );

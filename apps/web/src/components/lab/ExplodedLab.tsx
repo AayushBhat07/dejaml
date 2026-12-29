@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
 
-import type { ExplodedLabModel, LayerId } from "../../lib/exploded-lab";
+import { LAYER_PARTS, type ExplodedLabModel, type LayerId } from "../../lib/exploded-lab";
 import { drawLab, spreadLabels } from "./draw";
 
 const STATE_WORD = {
@@ -18,7 +18,7 @@ const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce
  * reader do it instead, and dragging turns it. Labels are real text beside the
  * canvas, joined to their layers by lines.
  */
-export function ExplodedLab({ model, label }: { model: ExplodedLabModel; label: string }) {
+export function ExplodedLab({ model, label, controls = true }: { model: ExplodedLabModel; label: string; controls?: boolean }) {
   const stage = useRef<HTMLDivElement | null>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const list = useRef<HTMLUListElement | null>(null);
@@ -27,6 +27,7 @@ export function ExplodedLab({ model, label }: { model: ExplodedLabModel; label: 
   const [selected, setSelected] = useState<LayerId | null>(null);
   const [byHand, setByHand] = useState<number | null>(null);
   const apart = byHand ?? model.openness;
+  const picked = model.layers.find((layer) => layer.id === selected && layer.state !== "failed") ?? null;
 
   // The draw loop reads the latest props from here, and runs only while something moves.
   const live = useRef({ model, selected, apart, yaw: 0.72, shown: apart });
@@ -152,22 +153,38 @@ export function ExplodedLab({ model, label }: { model: ExplodedLabModel; label: 
           ))}
         </ul>
       </div>
-      <div className="xlab-controls">
-        <label htmlFor={sliderId}>Take the lab apart</label>
-        <input
-          id={sliderId}
-          type="range"
-          min="0"
-          max="100"
-          value={Math.round(apart * 100)}
-          onChange={(event) => setByHand(Number(event.target.value) / 100)}
-        />
-        {byHand !== null ? (
-          <button type="button" className="link-button" onClick={() => setByHand(null)}>
-            Follow the study
-          </button>
-        ) : null}
-      </div>
+      {controls ? (
+        <div className="xlab-controls">
+          <label htmlFor={sliderId}>Take the lab apart</label>
+          <input
+            id={sliderId}
+            type="range"
+            min="0"
+            max="100"
+            value={Math.round(apart * 100)}
+            onChange={(event) => setByHand(Number(event.target.value) / 100)}
+          />
+          {byHand !== null ? (
+            <button type="button" className="link-button" onClick={() => setByHand(null)}>
+              {model.illustration ? "Put it back" : "Follow the study"}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {picked ? (
+        <div className="xlab-parts" role="status" data-testid="layer-parts">
+          <h3>{picked.title}</h3>
+          <ol>
+            {LAYER_PARTS[picked.id].map((part) => (
+              <li key={part.name}>
+                <strong>{part.name}</strong> {part.text}
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : controls ? (
+        <p className="xlab-hint">Drag to turn it. Click a layer to see its parts.</p>
+      ) : null}
     </section>
   );
 }

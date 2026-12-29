@@ -1,6 +1,7 @@
 import type { RunEvent } from "@dejaml/contracts";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { HomeSections } from "./components/home/HomeSections";
 import { Shell } from "./components/Shell";
 import { appendEvents, EMPTY_LOG, type EventLog } from "./lib/event-log";
 import { buildReport } from "./lib/lab";
@@ -13,11 +14,19 @@ import {
   type ServerConfig,
   type StudyOptions,
 } from "./lib/run-client";
+import { InfoPage, type InfoPageId } from "./screens/InfoPage";
 import { LiveRun } from "./screens/LiveRun";
 import { NewStudy } from "./screens/NewStudy";
 
 /** Events that arrive together are applied together, so a burst of output renders once. */
 const FLUSH_MS = 40;
+
+/** The page a path names. A replay build can be served from any path, so only a live server has missing pages. */
+function infoPage(live: boolean): InfoPageId | null {
+  const path = window.location.pathname.replace(/\/+$/u, "");
+  if (path === "/privacy" || path === "/terms") return path.slice(1) as InfoPageId;
+  return live && path !== "" && path !== "/index.html" ? "missing" : null;
+}
 
 export function App({ client: provided }: { client?: RunClient }) {
   const client = useMemo(() => provided ?? defaultRunClient(), [provided]);
@@ -135,6 +144,14 @@ export function App({ client: provided }: { client?: RunClient }) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  const page = infoPage(client.mode === "live");
+  if (page)
+    return (
+      <Shell replay={null}>
+        <InfoPage page={page} />
+      </Shell>
+    );
+
   // Older recordings end with their lab's cleanup; agent studies end with their result.
   const native = log.events.some((event) => event.type === "agent_started" || event.type === "study_team");
   const ended = finished || log.events.some((event) => event.type === "study_result" || (!native && event.type === "lab_cleanup"));
@@ -146,12 +163,15 @@ export function App({ client: provided }: { client?: RunClient }) {
         </p>
       ) : null}
       {!runId ? (
-        <NewStudy
-          key={config ? "configured" : "default"}
-          onStart={start}
-          {...(client.checkRunnability ? { onCheck: client.checkRunnability.bind(client) } : {})}
-          config={client.mode === "live" ? config : null}
-        />
+        <>
+          <NewStudy
+            key={config ? "configured" : "default"}
+            onStart={start}
+            {...(client.checkRunnability ? { onCheck: client.checkRunnability.bind(client) } : {})}
+            config={client.mode === "live" ? config : null}
+          />
+          <HomeSections />
+        </>
       ) : (
         <LiveRun
           runId={runId}
