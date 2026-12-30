@@ -108,13 +108,15 @@
       "summary": "The reviewed project-owned adapter ran the notebook's Random Forest protocol on the official CSVs; the accuracy came from the run's own JSON artifact.",
       "checks": [
         { "name": "approved command ran", "passed": true, "explanation": "the receipt exited 0" },
+        { "name": "same dataset", "passed": true, "explanation": "the official UCI training and test CSVs" },
         { "name": "metric from the run", "passed": true, "explanation": "metrics.accuracyPercent from artifacts/result.json" }
       ],
       "concerns": [
         "project-owned adapter, not official code",
         "seed fixed to 42 where the notebook leaves it unset",
         "validation split not stratified and test set z-scored independently, unlike the paper's description"
-      ]
+      ],
+      "rewrittenCode": ["The notebook's Random Forest cells (split, scaling, training and accuracy) are redone in the adapter; the whole number depends on them."]
     }
   }
 }

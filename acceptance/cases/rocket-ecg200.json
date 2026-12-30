@@ -156,7 +156,8 @@
       ],
       "concerns": [
         "project-owned single-dataset adapter, not the upstream multi-dataset script"
-      ]
+      ],
+      "rewrittenCode": ["The experiment loop of reproduce_experiments_ucr.py is redone for ECG200 alone; the classifier fit, the scoring and the averaging of the 10 runs happen there."]
     }
   }
 }
