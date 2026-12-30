@@ -2345,7 +2345,6 @@ a.brand {
 .site-nav a:focus-visible,
 .brand:focus-visible,
 .home a:focus-visible,
-.home summary:focus-visible,
 .info-page a:focus-visible,
 .site-footer a:focus-visible {
   outline: 2px solid var(--accent);
@@ -2361,6 +2360,9 @@ a.brand {
 }
 .home-section h3 {
   font-size: 20px;
+}
+.home-note {
+  max-width: 80ch;
 }
 .home-lede {
   max-width: 62ch;
@@ -2378,25 +2380,99 @@ a.brand {
   gap: var(--space-7);
 }
 .how-steps {
+  position: relative;
   margin: 0;
-  padding: 0;
+  padding: 8vh 0 0;
   list-style: none;
 }
+/* The timeline: a quiet line through every marker, and a bright one that follows the reader. */
+.how-steps::before,
+.how-steps::after {
+  content: "";
+  position: absolute;
+  top: var(--line-top, 0);
+  left: 8px;
+  width: 2px;
+  height: var(--line-height, 0);
+  background: var(--border);
+}
+.how-steps::after {
+  background: var(--text);
+  transform: scaleY(var(--line-filled, 0));
+  transform-origin: top;
+}
 .how-steps li {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  min-height: min(62vh, 560px);
-  max-width: 52ch;
+  position: relative;
+  min-height: min(60vh, 560px);
+  max-width: 58ch;
+  padding-left: 52px;
   color: var(--text-muted);
   font-size: 17px;
+}
+.how-steps li:last-child {
+  min-height: 76vh;
+}
+.how-marker {
+  position: absolute;
+  top: 3px;
+  left: 0;
+  z-index: 1;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--rule);
+  border-radius: 50%;
+  background: var(--bg);
+}
+.how-when {
+  margin-bottom: var(--space-2);
+  line-height: 24px;
 }
 .how-steps h3 {
   margin-bottom: var(--space-3);
   font-size: clamp(24px, 2.2vw, 32px);
 }
-.how-steps li[data-current="true"] h3 {
+.how-steps li > * {
+  transition:
+    color 400ms,
+    opacity 400ms,
+    background-color 300ms,
+    border-color 300ms,
+    box-shadow 300ms;
+}
+.how-steps li[data-state="ahead"] > :not(.how-marker) {
+  opacity: 0.6;
+}
+.how-steps li[data-state="done"] .how-marker {
+  border-color: var(--text);
+  background: var(--text);
+}
+.how-steps li[data-state="current"] .how-marker {
+  border-color: var(--text);
+  background: var(--text);
+  box-shadow:
+    0 0 0 5px var(--bg),
+    0 0 0 6px var(--text);
+}
+.how-steps li[data-state="current"] h3,
+.how-steps li[data-state="current"] .how-when {
   color: var(--text);
+}
+/* The labels follow the drawing: the layer in hand is bright, the ones not there are quiet. */
+.how-lab .xlab-labels button {
+  transition: opacity 500ms;
+}
+.how-lab .xlab-labels li:is([data-state="waiting"], [data-state="removed"]) button {
+  opacity: 0.62;
+}
+.xlab-lines polyline {
+  transition: stroke 500ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .how-steps li > *,
+  .how-lab .xlab-labels button,
+  .xlab-lines polyline {
+    transition: none;
+  }
 }
 .how-lab {
   position: sticky;
@@ -2404,138 +2480,643 @@ a.brand {
   align-self: start;
 }
 
-.studies {
-  margin: var(--space-6) 0 var(--space-4);
-  padding: 0;
-  list-style: none;
+/* The results chart: a tall mark for the paper, a block for the rerun, one bordered row per study. */
+.dumbbell {
+  --name-width: clamp(220px, 25%, 330px);
+  --gap-width: 118px;
+  margin: var(--space-6) 0 var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
-.study-row {
-  display: grid;
-  grid-template-columns: minmax(180px, 3fr) minmax(0, 7fr) minmax(170px, 2fr);
+.dumbbell-bar {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-6);
-  padding: var(--space-5) 0;
-  border-top: 1px solid var(--border);
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-5);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
 }
-.study-row > :last-child {
-  text-align: right;
+.dumbbell-sort > span {
+  margin-right: var(--space-2);
 }
-.study-line {
+.dumbbell-sort {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.dumbbell-sort button {
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.dumbbell-sort button:hover,
+.dumbbell-sort button[aria-pressed="true"] {
+  color: var(--text);
+}
+.dumbbell-sort button[aria-pressed="true"] {
+  background: var(--surface-muted);
+}
+.dumbbell-sort button:focus-visible,
+.dumbbell-chart:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.dumbbell-chart {
   position: relative;
-  height: 92px;
+  font-size: 14px;
+  user-select: none;
+  touch-action: pan-y;
 }
-.study-line::before {
+.dumbbell-key {
+  display: flex;
+  gap: var(--space-4);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 12px;
+}
+.dumbbell-key span,
+.dumbbell-card dt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dumbbell-key span::before,
+.dumbbell-card [data-kind] dt::before {
+  content: "";
+  width: 6px;
+  height: 12px;
+  background: var(--text);
+}
+.dumbbell-key [data-kind="missed"]::before,
+.dumbbell-card[data-missed="true"] [data-kind="rerun"] dt::before {
+  background: var(--warning);
+}
+.dumbbell-key [data-kind="paper"]::before,
+.dumbbell-card [data-kind="paper"] dt::before {
+  width: 2px;
+  margin-inline: 2px;
+  background: var(--text-muted);
+}
+.dumbbell-heads {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  line-height: 34px;
+  text-transform: uppercase;
+}
+.dumbbell-heads span {
+  position: absolute;
+  top: 0;
+  left: var(--space-3);
+}
+.dumbbell-heads span:last-child {
+  right: var(--space-3);
+  left: auto;
+}
+.dumbbell-grid {
+  position: absolute;
+  inset: 34px var(--gap-width) 0 var(--name-width);
+}
+/* The lines that close off the name and gap columns run the whole height. */
+.dumbbell-grid::before {
   content: "";
   position: absolute;
-  inset: 50% 0 auto;
-  border-top: 1px solid var(--rule);
+  inset: -34px 0 0 -1px;
+  border: solid var(--border);
+  border-width: 0 1px;
 }
-.study-band {
+.dumbbell-grid > span {
   position: absolute;
-  top: calc(50% - 12px);
-  height: 24px;
-  background: var(--accent-soft);
+  inset-block: 0;
+  border-left: 1px solid var(--accent-soft);
 }
-.study-mark {
+.dumbbell-grid > span > span {
   position: absolute;
-  top: calc(50% - 16px);
-  width: 0;
-  height: 32px;
-  border-left: 2px solid var(--text);
-}
-.study-mark[data-kind="paper"] {
-  border-left: 2px dashed var(--text-muted);
-}
-.study-mark span {
-  position: absolute;
-  left: 0;
+  bottom: calc(100% + 11px);
   transform: translateX(-50%);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 12px;
 }
-.study-mark[data-kind="paper"] span {
-  bottom: 34px;
+.dumbbell-row {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 60px;
+  border-top: 1px solid var(--border);
+  transition:
+    transform 480ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 160ms;
+}
+.dumbbell-row[data-picked="true"] {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.dumbbell-chart[data-picked="true"] .dumbbell-row[data-picked="false"] > * {
+  opacity: 0.6;
+}
+.dumbbell-name,
+.dumbbell-gap {
+  position: absolute;
+  inset-block: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0 var(--space-3);
+  line-height: 19px;
+}
+.dumbbell-name {
+  left: 0;
+  width: var(--name-width);
+}
+.dumbbell-name > *,
+.dumbbell-gap > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dumbbell-name strong,
+.dumbbell-gap strong {
+  font-weight: 500;
+}
+.dumbbell-name > span,
+.dumbbell-gap > span {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.dumbbell-name > span {
+  line-height: 16px;
+  white-space: normal;
+}
+.dumbbell-plot {
+  position: absolute;
+  inset: 0 var(--gap-width) 0 var(--name-width);
+}
+.dumbbell-span,
+.dumbbell-rerun,
+.dumbbell-value {
+  --grow: 520ms cubic-bezier(0.2, 0.8, 0.2, 1) calc(var(--row) * 60ms);
+}
+.dumbbell-row {
+  --mark: var(--text);
+}
+.dumbbell-row[data-missed="true"] {
+  --mark: var(--warning);
+}
+.dumbbell-span {
+  position: absolute;
+  top: 22px;
+  height: 15px;
+  box-sizing: border-box;
+  border: 1px solid var(--mark);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--mark) 24%, var(--bg));
+  transform-origin: left;
+  transition: transform var(--grow);
+}
+.dumbbell-span[data-side="left"] {
+  transform-origin: right;
+}
+/* The paper's mark is taller than the rerun's block, so both show even when the numbers are the same. */
+.dumbbell-paper,
+.dumbbell-rerun {
+  position: absolute;
+  transform: translateX(-50%);
+}
+.dumbbell-paper {
+  top: 16px;
+  left: var(--paper);
+  width: 2px;
+  height: 27px;
+  background: var(--text-muted);
+}
+.dumbbell-rerun {
+  top: 22px;
+  left: var(--rerun);
+  width: 6px;
+  height: 15px;
+  background: var(--mark);
+  transition: left var(--grow);
+}
+.dumbbell-value {
+  position: absolute;
+  top: 20px;
+  left: var(--rerun);
+  padding: 0 4px;
+  background: var(--bg);
+  color: var(--mark);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 19px;
+  transform: translateX(8px);
+  transition: opacity var(--grow);
+}
+.dumbbell-value[data-kind="paper"] {
+  left: var(--paper);
   color: var(--text-muted);
 }
-.study-mark[data-kind="rerun"] span {
-  top: 34px;
+.dumbbell-value[data-side="left"] {
+  transform: translateX(calc(-100% - 8px));
+}
+.dumbbell-row[data-picked="true"] .dumbbell-value {
+  background: color-mix(in srgb, var(--text) 5%, var(--bg));
+}
+.dumbbell-chart[data-drawn="false"] .dumbbell-span {
+  transform: scaleX(0);
+}
+.dumbbell-chart[data-drawn="false"] .dumbbell-rerun {
+  left: var(--paper);
+}
+.dumbbell-chart[data-drawn="false"] .dumbbell-value {
+  opacity: 0;
+}
+.dumbbell-gap {
+  right: 0;
+  width: var(--gap-width);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.dumbbell-row[data-missed="true"] .dumbbell-gap > span {
+  color: var(--warning);
+}
+.dumbbell-card {
+  --card-width: 250px;
+  position: absolute;
+  z-index: 2;
+  top: var(--middle);
+  /* Clear of the marks and the number written beside them. */
+  --plot: calc(100% - var(--name-width) - var(--gap-width));
+  left: calc(var(--name-width) + 72px + var(--plot) * var(--to));
+  width: var(--card-width);
+  padding: var(--space-3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface-muted);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 16px;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.dumbbell-card[data-side="left"] {
+  left: calc(var(--name-width) - 72px + var(--plot) * var(--from) - var(--card-width));
+}
+.dumbbell-card strong {
+  color: var(--text);
+  font-size: 13px;
   font-weight: 600;
+}
+.dumbbell-card dl {
+  margin: var(--space-2) 0;
+}
+.dumbbell-card dl > div {
+  display: flex;
+  justify-content: space-between;
+  line-height: 20px;
+}
+.dumbbell-card dd {
+  margin: 0;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.dumbbell-verdict {
+  color: var(--text);
+  font-weight: 600;
+}
+.dumbbell-card[data-missed="true"] .dumbbell-verdict {
+  color: var(--warning);
+}
+@media (prefers-reduced-motion: reduce) {
+  .dumbbell-row,
+  .dumbbell-span,
+  .dumbbell-rerun,
+  .dumbbell-value {
+    transition: none;
+  }
+}
+/* Bordered cells that share their edges. Five or six of them always fill their rows. */
+.cells {
+  display: grid;
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--border);
+}
+.cells > * {
+  padding: var(--space-5);
+  background: var(--bg);
+}
+@media (min-width: 640px) {
+  .cells[data-count] {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .cells[data-count] > * {
+    grid-column: span 3;
+  }
+  .cells[data-count="5"] > :nth-child(n + 3) {
+    grid-column: span 2;
+  }
+}
+@media (min-width: 1100px) {
+  .cells[data-count="6"] > * {
+    grid-column: span 2;
+  }
+  .cells.verdicts[data-count="5"] {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .cells.verdicts[data-count="5"] > * {
+    grid-column: auto;
+  }
 }
 .verdicts {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: var(--space-5) var(--space-6);
   margin: var(--space-4) 0 0;
 }
-.verdicts dt {
-  font-weight: 600;
-}
 .verdicts dd {
-  margin: var(--space-1) 0 0;
+  margin: var(--space-3) 0 0;
   color: var(--text-muted);
 }
 
-.fit,
-.keeping {
-  display: grid;
-  gap: var(--space-6) var(--space-7);
-  margin-top: var(--space-6);
-}
 .fit {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: var(--space-6);
 }
-.keeping {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.fit > div {
+  padding: var(--space-6);
   color: var(--text-muted);
-  font-size: 17px;
+}
+.fit > [data-good] {
+  background: var(--surface-muted);
+  color: var(--text);
+}
+.home-section .fit h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
 }
 .fit ul {
-  margin: var(--space-3) 0 0;
+  display: grid;
+  gap: var(--space-4);
+  margin: var(--space-5) 0 0;
   padding: 0;
   list-style: none;
 }
 .fit li {
-  padding: var(--space-3) 0;
-  border-top: 1px solid var(--border);
-}
-.fit > :last-child li {
-  color: var(--text-muted);
-}
-
-.questions {
-  margin-top: var(--space-5);
-  border-bottom: 1px solid var(--border);
-}
-.questions details {
-  border-top: 1px solid var(--border);
-}
-.questions summary {
   display: flex;
+  gap: var(--space-3);
+}
+.fit svg {
+  flex: none;
+}
+.fit li svg {
+  margin-top: 4px;
+}
+.fit .model {
+  height: 300px;
+  margin-bottom: var(--space-5);
+}
+.fit li {
+  border-radius: var(--radius);
+  outline-offset: 4px;
+  transition:
+    color 150ms ease-out,
+    opacity 150ms ease-out;
+}
+.fit [data-picking="true"] li {
+  opacity: 0.7;
+}
+.fit [data-picking="true"] [data-picked="true"] {
+  opacity: 1;
+  color: var(--text);
+}
+.fit-foot {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-4);
-  min-height: 64px;
-  font-size: 19px;
-  cursor: pointer;
+  gap: var(--space-4) var(--space-6);
+  margin-top: var(--space-5);
+}
+.fit-foot dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  margin: 0;
+}
+.fit-foot dl > div {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.fit-foot dt {
+  color: var(--text-muted);
+  font-size: 15px;
+}
+.fit-foot dd {
+  order: -1;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+.fit-foot .button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.fit-foot .button svg {
+  transition: transform 150ms ease-out;
+}
+.fit-foot .button:hover svg {
+  transform: translateX(2px);
+}
+
+.keeping {
+  margin-top: var(--space-6);
+}
+.keeping > div {
+  padding: var(--space-6);
+  color: var(--text-muted);
+}
+@media (min-width: 900px) {
+  .keeping {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.keeping .keeping-fate {
+  margin-top: var(--space-5);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.keeping h3 {
+  margin: var(--space-2) 0;
+  color: var(--text);
+  font-weight: 600;
+}
+.keeping ul {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-4) 0 0;
+  padding: 0;
   list-style: none;
 }
-.questions summary::-webkit-details-marker {
-  display: none;
+.keeping li,
+.keeping-warning {
+  display: flex;
+  gap: var(--space-3);
+  color: var(--text);
 }
-.questions summary::after {
-  content: "+";
+.keeping-warning {
+  margin-top: var(--space-4);
+}
+.keeping :is(li, .keeping-warning) svg {
   flex: none;
-  color: var(--text-muted);
-  font-size: 26px;
-  font-weight: 300;
+  margin-top: 4px;
 }
-.questions details[open] summary::after {
-  content: "\2212";
+.model {
+  display: block;
+  width: 100%;
+  height: 280px;
 }
-.questions p {
-  max-width: 70ch;
-  padding-bottom: var(--space-5);
+
+/* Group names on the left, numbered questions on the right. */
+.accordion {
+  --slide: 500ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 9fr);
+  gap: var(--space-6);
+  margin-top: var(--space-6);
+}
+.accordion > h3 {
+  padding-top: 20px;
+}
+.accordion-item {
+  border-bottom: 1px solid var(--border);
+}
+.accordion-item h4 {
+  margin: 0;
+}
+.accordion-item button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 68px;
+  padding: var(--space-3) 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.accordion-item button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.accordion-number {
+  flex: none;
+  width: 24px;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.accordion-title {
+  flex: 1;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.accordion-number,
+.accordion-title {
+  transition: transform var(--slide);
+}
+.accordion-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-left: var(--space-3);
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--on-accent);
+  transition:
+    background-color var(--slide),
+    color var(--slide);
+}
+.accordion-mark svg {
+  transition: transform var(--slide);
+}
+/* An open question shows a cross, so it never looks like a closed one. */
+.accordion-item[data-open="true"] .accordion-mark svg {
+  transform: rotate(45deg);
+}
+@media (hover: hover) {
+  .accordion-item button:hover :is(.accordion-number, .accordion-title) {
+    transform: translateX(12px);
+  }
+  .accordion-item button:hover .accordion-mark {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .accordion-item button:hover .accordion-mark svg {
+    transform: rotate(90deg);
+  }
+  .accordion-item[data-open="true"] button:hover .accordion-mark svg {
+    transform: rotate(135deg);
+  }
+}
+/* A closed answer is also hidden, so its links can't take the keyboard focus. */
+.accordion-answer {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition:
+    grid-template-rows 200ms ease-out,
+    visibility 200ms;
+}
+.accordion-item[data-open="true"] .accordion-answer {
+  grid-template-rows: 1fr;
+  visibility: visible;
+}
+.accordion-answer > div {
+  min-height: 0;
+  overflow: hidden;
+}
+.accordion-answer p {
+  max-width: 78ch;
+  padding: 0 80px var(--space-5) 36px;
   color: var(--text-muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .accordion-number,
+  .accordion-title,
+  .accordion-mark,
+  .accordion-mark svg,
+  .accordion-answer {
+    transition: none;
+  }
 }
 
 .site-footer {
@@ -2581,40 +3162,40 @@ a.brand {
 }
 
 .info-page {
-  max-width: 68ch;
   font-size: 17px;
+  padding: var(--space-6) 0 var(--space-7);
 }
 .info-page h1 {
-  margin-bottom: var(--space-5);
   font-size: clamp(38px, 4.4vw, 60px);
   letter-spacing: -0.03em;
 }
+.info-intro {
+  max-width: 68ch;
+  margin: var(--space-5) 0 var(--space-6);
+  color: var(--text-muted);
+  font-size: 18px;
+}
+.info-page .cells > * {
+  padding: var(--space-6);
+}
+.info-intro .button {
+  margin-top: var(--space-3);
+}
 .info-page h2 {
-  margin: var(--space-6) 0 var(--space-2);
-  font-size: 23px;
+  margin-bottom: var(--space-3);
+  font-size: 24px;
 }
 .info-page p + p,
-.info-page li + li {
+.info-page li + li,
+.info-page ul + p {
   margin-top: var(--space-3);
 }
 .info-page ul {
-  margin: 0 0 var(--space-3);
+  margin: 0;
   padding-left: 20px;
 }
 
 @media (max-width: 1000px) {
-  .study-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--space-3) var(--space-4);
-  }
-  .study-line {
-    grid-column: 1 / -1;
-    grid-row: 2;
-  }
-  .keeping {
-    grid-template-columns: minmax(0, 1fr);
-    max-width: 68ch;
-  }
   .site-footer-inner {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -2634,8 +3215,9 @@ a.brand {
   .how-lab {
     grid-row: 1;
     top: 0;
-    z-index: 1;
-    padding: var(--space-3) 0;
+    z-index: 2;
+    margin-inline: calc(-1 * var(--space-4));
+    padding: var(--space-3) var(--space-4);
     border-bottom: 1px solid var(--border);
     background: var(--bg);
   }
@@ -2647,10 +3229,78 @@ a.brand {
     display: none;
   }
   .how-steps li {
-    min-height: 52vh;
+    min-height: 48vh;
+    padding-left: 40px;
   }
-  .fit {
+  .fit,
+  .accordion {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .accordion {
+    row-gap: var(--space-2);
+  }
+  .accordion > h3 {
+    padding-top: 0;
+  }
+  .accordion > h3:not(:first-child) {
+    margin-top: var(--space-6);
+  }
+  .accordion-title {
+    font-size: 18px;
+  }
+  .accordion-answer p {
+    padding-right: var(--space-6);
+  }
+  .fit > div {
+    padding: var(--space-5);
+  }
+  .fit .model {
+    width: calc(100% + 2 * var(--space-4));
+    height: 210px;
+    margin-inline: calc(-1 * var(--space-4));
+  }
+}
+@media (max-width: 760px) {
+  .dumbbell {
+    --name-width: 150px;
+    --gap-width: 94px;
+  }
+  .dumbbell-chart {
+    font-size: 13px;
+  }
+  .dumbbell-name,
+  .dumbbell-gap {
+    padding-inline: var(--space-2);
+  }
+  .dumbbell-name > span {
+    font-size: 12px;
+    line-height: 15px;
+  }
+  .dumbbell-heads {
+    letter-spacing: 0;
+  }
+  .dumbbell-heads span:first-child {
+    left: var(--space-2);
+  }
+  .dumbbell-heads span:last-child {
+    right: var(--space-2);
+  }
+  .dumbbell-grid > span:nth-child(even) > span {
+    display: none;
+  }
+  .dumbbell-grid > span > span {
+    font-size: 10px;
+  }
+  /* No room beside the marks: the numbers are in the card, and the card goes under the row. */
+  .dumbbell-value {
+    display: none;
+  }
+  .dumbbell-card,
+  .dumbbell-card[data-side="left"] {
+    top: calc(var(--middle) + 32px);
+    right: 0;
+    left: auto;
+    transform: none;
   }
 }
 @media (max-width: 560px) {

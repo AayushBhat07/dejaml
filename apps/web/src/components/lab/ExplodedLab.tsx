@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type PointerEvent } from "react";
 
-import { LAYER_PARTS, type ExplodedLabModel, type LayerId } from "../../lib/exploded-lab";
-import { drawLab, spreadLabels } from "./draw";
+import { LAYER_PARTS, type ExplodedLabModel, type LayerId, type LayerState } from "../../lib/exploded-lab";
+import { drawLab, spreadLabels, type Frame } from "./draw";
 
 const STATE_WORD = {
   waiting: "Not made yet",
@@ -10,6 +10,11 @@ const STATE_WORD = {
   failed: "Problem",
   removed: "Was in place, the lab is now destroyed",
 } as const;
+
+/** How long a layer takes to fade from one look to the next. */
+const FADE_MS = 520;
+
+type Look = { state: LayerState; revealed: boolean };
 
 const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
@@ -41,6 +46,9 @@ export function ExplodedLab({ model, label, controls = true }: { model: Exploded
     let frame = 0;
     let last = 0;
     const still = reducedMotion();
+    // What each layer looked like in the last frame, and the fades under way.
+    const looks = new Map<LayerId, Look>();
+    const fades = new Map<LayerId, { from: Look; start: number }>();
     const render = (time: number) => {
       frame = 0;
       const state = live.current;
@@ -58,11 +66,24 @@ export function ExplodedLab({ model, label, controls = true }: { model: Exploded
         node.height = Math.round(height * ratio);
       }
       g.setTransform(ratio, 0, 0, ratio, 0, 0);
+      for (const { id, state: now } of state.model.layers) {
+        const look = { state: now, revealed: id === "paper" && state.model.revealed };
+        const was = looks.get(id);
+        if (was && !still && (was.state !== look.state || was.revealed !== look.revealed)) fades.set(id, { from: was, start: time });
+        looks.set(id, look);
+      }
+      const changing: Frame["changing"] = {};
+      for (const [id, { from, start }] of fades) {
+        const part = Math.min(1, Math.max(0, (time - start) / FADE_MS));
+        if (part === 1) fades.delete(id);
+        else changing[id] = { ...from, progress: part * part * (3 - 2 * part) };
+      }
       const anchors = drawLab(g, width, height, state.model, {
         yaw: state.yaw,
         apart: state.shown,
         pulse: state.model.running && !still ? (1 - Math.cos(time / 700)) / 2 : 0.5,
         selected: state.selected,
+        changing,
       });
 
       // Labels sit beside the drawing on wide screens, and are a plain list under it on narrow ones.
@@ -88,7 +109,7 @@ export function ExplodedLab({ model, label, controls = true }: { model: Exploded
       } else {
         labels.forEach((item) => (item.style.transform = ""));
       }
-      if (state.shown !== state.apart || (state.model.running && !still)) frame = requestAnimationFrame(render);
+      if (fades.size || state.shown !== state.apart || (state.model.running && !still)) frame = requestAnimationFrame(render);
       else last = 0;
     };
     wake.current = () => {

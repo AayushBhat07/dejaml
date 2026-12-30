@@ -8,6 +8,6 @@ export const LINKS = {
   explainer: "https://aayushbhat07.github.io/dejaml/",
   preprint: "https://doi.org/10.5281/zenodo.24637406",
   author: "https://aayushbhat.vercel.app/projects/dejaml",
-  youtube: "https://www.youtube.com/@ParthNaukudkar-q5g",
+  linkedin: "https://www.linkedin.com/in/aayush-bhat07/",
   instagram: "https://www.instagram.com/de_ja_ml/",
 } as const;

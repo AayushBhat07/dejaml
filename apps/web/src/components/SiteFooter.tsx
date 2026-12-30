@@ -29,7 +29,7 @@ export function SiteFooter() {
           <h2>Help and contact</h2>
           <a href={LINKS.problems}>Report a problem</a>
           <a href={LINKS.author}>About the author</a>
-          <a href={LINKS.youtube}>YouTube</a>
+          <a href={LINKS.linkedin}>LinkedIn</a>
           <a href={LINKS.instagram}>Instagram</a>
         </nav>
         <p className="site-footer-end">

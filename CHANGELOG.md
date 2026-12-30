@@ -9,8 +9,8 @@ in [docs/phases/](docs/phases/).
 
 ### Added
 
-- Start page under the upload form: how a study works, real results on their own
-  scales, which papers work, what happens to an upload, common questions, a
+- Start page under the upload form: how a study works, real results beside
+  the papers' own, which papers work, what happens to an upload, common questions, a
   footer, and privacy, terms and page-not-found pages.
 - Detailed exploded lab drawing. Picking a layer numbers its parts and explains
   each one.
