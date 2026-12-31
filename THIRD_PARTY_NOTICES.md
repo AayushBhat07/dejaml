@@ -36,5 +36,3 @@ The video is not part of the MIT-licensed source code.
   into this repository.
 - Newsreader, Schibsted Grotesk and JetBrains Mono (SIL Open Font License 1.1)
   are loaded from Google Fonts at run time.
-- Hanken Grotesk (SIL Open Font License 1.1) is stored in `site/gallery/fonts/`
-  with its license, for the gallery pages.

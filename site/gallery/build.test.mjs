@@ -67,6 +67,8 @@ if (preview) {
     for (const status of STATUSES) assert.ok(list.includes(`data-verdict-choice="${status}"`) && list.includes(VERDICTS[status].means.slice(0, 30).replaceAll("'", "&#39;")));
     assert.match(list, /not a judgement of the authors/);
     assert.match(list, /issues\/new/);
+    assert.ok(list.indexOf('id="wall"') > 0 && list.indexOf('id="wall"') < list.indexOf('id="studies"'), "the 3D wall is above the list");
+    assert.ok(existsSync(join(outDir, "wall.js")));
     const page = readFileSync(join(outDir, idOf(2), "index.html"), "utf8");
     for (const heading of ["The claim", "The plan", "The official command", "The result", "The Reviewer's judgement", "Why this verdict"]) assert.ok(page.includes(`>${heading}</h2>`), heading);
     assert.match(page, /Page \d+/);
@@ -111,6 +113,8 @@ if (preview) {
     buildGallery({ dataDir: sampleData(join(folder, "data")), outDir });
     assert.equal(buildGallery({ dataDir: join(folder, "missing"), outDir }), 0);
     assert.ok(!existsSync(join(outDir, idOf(0))));
-    assert.match(readFileSync(join(outDir, "index.html"), "utf8"), /No studies are shown here yet/);
+    const empty = readFileSync(join(outDir, "index.html"), "utf8");
+    assert.match(empty, /No studies are shown here yet/);
+    assert.ok(!empty.includes("wall.js"), "no wall without papers");
   });
 }

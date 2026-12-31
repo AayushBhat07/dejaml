@@ -14,7 +14,8 @@ in [docs/phases/](docs/phases/).
 - Public gallery on the site (`site/gallery/`), filled with
   `npm run gallery:export -w @dejaml/api`, which refuses unrevealed or unproven
   studies and takes out private details. It starts with eight studies.
-  The app's top menu links to it.
+  Its papers hang on a 3D wall above a searchable list, and the app's top menu
+  links to it.
 - Start a study from an arXiv link, a past studies page (`/studies`, on by default
   only on a loopback server), and an optional browser notification when a study ends.
 - Start page under the upload form: how a study works, real results beside

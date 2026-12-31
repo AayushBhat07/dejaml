@@ -95,7 +95,8 @@ only while it shows at least one study.
 | Path | What it is |
 |---|---|
 | `gallery/build.mjs` | Writes the pages, and stops if a report does not belong or a shown verdict is not its report's. |
-| `gallery/style.css`, `gallery/fonts/` | The app's own look, copied from `apps/web/src/styles.css`: one dark scheme and Hanken Grotesk (OFL). |
+| `gallery/style.css` | This site's own colours, cards and fonts, copied from `index.src.html`. The app keeps its separate dark look. |
+| `gallery/wall.js` | The 3D wall above the list: each paper in a frame. It reads the list, and is removed where 3D or three.js is missing. |
 | `gallery/gallery.js` | The filters and search. |
 | `gallery/data/` | `index.json` (titles, authors, years) and one public report for each study. |
 

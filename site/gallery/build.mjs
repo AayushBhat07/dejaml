@@ -5,7 +5,7 @@
 // site/build.mjs runs it; it needs no install, network or server. The build stops when a report does not belong here
 // or when a verdict on a page is not the one in its report.
 import { createHash } from "node:crypto";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -117,7 +117,7 @@ function factsOf({ entry, report }) {
 
 const badge = (f) => `<span class="badge ${f.verdict}" data-verdict="${f.verdict}">${esc(f.label)}</span>`;
 
-/** The paper's number, ours, the difference and the limit. The difference is amber when it is past the limit. */
+/** The paper's number, ours, the difference and the limit. The difference is red when it is past the limit. */
 function numbers(f) {
   const cell = (name, value, exact, look = "") => `<div${look}><dt>${name}</dt><dd${exact === null ? "" : ` title="${exact}"`}>${value}</dd></div>`;
   const cells = [
@@ -141,12 +141,15 @@ function page({ title, description, up, body, script = "" }) {
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="light">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400..600&amp;family=Schibsted+Grotesk:wght@400..700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap">
 <link rel="stylesheet" href="${up}style.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the content</a>
-<header class="topbar"><a class="brand" href="${up}../"><span class="brand-name">DéjàML</span><span class="brand-tagline">Same claim. One more run.</span></a><nav aria-label="Site"><a href="${up}"${up === "./" ? ' aria-current="page"' : ""}>Gallery</a><a href="${up}../">How it works</a><a href="${REPO}">GitHub</a></nav></header>
+<header class="topbar"><a class="word" href="${up}../" aria-label="DéjàML, home"><i>Déjà</i><b>ML</b></a><nav aria-label="Site"><ul class="navlist"><li><a href="${up}../">How it works</a></li><li><a href="${up}"${up === "./" ? ' aria-current="page"' : ""}>Gallery</a></li><li><a href="${REPO}">GitHub ↗</a></li></ul></nav></header>
 <main id="main">
 ${body}
 </main>
@@ -177,6 +180,21 @@ ${numbers(f)}
     .join("")}</p>
 </li>`;
 }
+
+/** The 3D wall above the list. wall.js fills it from the list's own rows, and takes it away where 3D cannot run. */
+const WALL = `<section class="wall" id="wall" aria-label="Gallery wall">
+<canvas id="stage" tabindex="0" role="img" aria-label="The papers in frames on a wall. The left and right arrow keys move along it. The same papers are in the list below."></canvas>
+<div class="plate"><div aria-live="polite"><span class="badge" id="wall-badge"></span>
+<h2 id="wall-title"></h2>
+<p id="wall-claim"></p>
+<dl class="nums" id="wall-nums"></dl></div>
+<div class="walk"><button type="button" id="wall-prev" aria-label="Previous paper">←</button><button type="button" id="wall-next" aria-label="Next paper">→</button><span id="wall-count"></span><a class="button" id="wall-open" href="#studies">Open study</a></div></div>
+</section>
+<script>if (!window.WebGL2RenderingContext) document.getElementById("wall").remove();</script>
+<noscript><style>main > .wall { display: none; }</style></noscript>`;
+const WALL_SCRIPTS = `<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.min.js" } }</script>
+<script type="module" src="wall.js" onerror="document.getElementById('wall')?.remove()"></script>
+`;
 
 function listPage(all) {
   const count = (verdict) => all.filter((f) => f.verdict === verdict).length;
@@ -211,10 +229,11 @@ function listPage(all) {
     up: "./",
     body: `<div class="intro"><h1>Papers we ran again</h1>
 <p>One claim from each paper, rerun from the authors' own code. Open a study to see the plan, the command, the result and how it was judged. <a href="#how-to-read">How to read the verdicts</a></p></div>
+${all.length ? WALL : ""}
 ${list}
 ${guide}
 ${contact(null)}`,
-    script: all.length ? '<script src="gallery.js" defer></script>\n' : "",
+    script: all.length ? `<script src="gallery.js" defer></script>\n${WALL_SCRIPTS}` : "",
   });
 }
 
@@ -356,8 +375,7 @@ export function buildGallery({ dataDir = join(here, "data"), outDir }) {
   // A study that was taken down must not survive in an earlier build's folder.
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
-  for (const name of ["style.css", "gallery.js"]) copyFileSync(join(here, name), join(outDir, name));
-  cpSync(join(here, "fonts"), join(outDir, "fonts"), { recursive: true });
+  for (const name of ["style.css", "gallery.js", "wall.js"]) copyFileSync(join(here, name), join(outDir, name));
   writeFileSync(join(outDir, "index.html"), listPage(all));
   all.forEach((f, i) => {
     const folder = join(outDir, f.entry.runId);

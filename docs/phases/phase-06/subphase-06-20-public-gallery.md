@@ -21,6 +21,9 @@ Show checked papers and their verdicts on the public site, from chosen reports, 
   edited report is refused too.
 - **What it takes out**: local paths, account and machine names, private addresses, emails, keys, and the values of the
   server's own keys. The checks run again on the cleaned copy.
+- **Gallery wall** (`site/gallery/wall.js`): each paper hangs in a frame on a 3D wall above the list, moved along with
+  buttons, arrow keys, a drag or a swipe. It reads the list below, so both say the same, and the page is the plain list
+  where 3D or three.js is missing.
 - **Pages** (`site/gallery/`, built by `site/build.mjs`): a list with verdict and model filters and a search, and a
   permanent page for each study at `gallery/<runId>/` with the claim, code link, plan, command, result, the
   Reviewer's judgement, the reasons and the report to download. They explain each verdict and say how to ask for a
@@ -35,7 +38,7 @@ Show checked papers and their verdicts on the public site, from chosen reports, 
 - New tests: refusals, cleaning, listing and taking down (`gallery-export.test.ts`); pages, wrong verdicts, bad data and
   the empty gallery with 12 sample studies (`site/gallery/build.test.mjs`, part of `npm run check`).
 - Filters and search were checked in Chromium with the 12 samples; the list and a study page at 1280 and 390 px with
-  real reports. The pages use the app's one dark scheme and its font.
+  real reports. The pages use the public site's colours and fonts; the app keeps its own dark look.
 - `npm run check` passes.
 
 ## Not done
