@@ -18,8 +18,8 @@ const PAGES: Record<InfoPageId, { title: string; intro: ReactNode; sections: Arr
         body: (
           <>
             <p>
-              A paper as a PDF, and a repository address if you type one. There are no accounts, so we don't ask for your name, email or a
-              password.
+              A paper as a PDF or an arXiv link, and a repository address if you type one. There are no accounts, so we don't ask for your
+              name, email or a password.
             </p>
           </>
         ),
@@ -37,6 +37,9 @@ const PAGES: Record<InfoPageId, { title: string; intro: ReactNode; sections: Arr
                 <strong>GitHub, package sites and data sites.</strong> The server downloads the code, packages and data the study needs.
                 Your paper is not sent to them.
               </li>
+              <li>
+                <strong>arXiv, if you give a link.</strong> The server asks arXiv for that paper.
+              </li>
             </ul>
             <p>Nothing is sold, and nothing goes to advertisers.</p>
           </>
@@ -47,9 +50,11 @@ const PAGES: Record<InfoPageId, { title: string; intro: ReactNode; sections: Arr
         body: (
           <>
             <p>
-              The file's name and size, what the agents read and wrote (which includes passages from your paper), the experiment's logs, and
-              the report. These records stay until the person who runs this server deletes them. There is no delete button yet, so ask them.
-              The lab, and its copies of the code and data, are deleted when the study ends.
+              The file's name and size, the paper's arXiv title and number if it came from a link, what the agents read and wrote (which
+              includes passages from your paper), the experiment's logs, and the report. These records stay until the person who runs this
+              server deletes them. There is no delete button yet, so ask them. The lab is deleted when the study ends. If the study measured
+              its result, a zip with the authors' code and the data is kept so that you can download it; the oldest of these are deleted
+              when they take more than 10 GB.
             </p>
           </>
         ),
@@ -62,6 +67,10 @@ const PAGES: Record<InfoPageId, { title: string; intro: ReactNode; sections: Arr
               Anyone who can reach this server and has the study's address can open it. Don't share the address if the study should stay
               private.
             </p>
+            <p>
+              If the menu shows "Past studies", this server also lists every study, so anyone who can reach it can find yours. That list is
+              meant for a server only you use, and is off by default on a shared one.
+            </p>
           </>
         ),
       },
@@ -70,8 +79,8 @@ const PAGES: Record<InfoPageId, { title: string; intro: ReactNode; sections: Arr
         body: (
           <>
             <p>
-              The site sets no cookies and has no tracking. Your browser remembers one thing, which study view you last used, and that never
-              leaves your computer.
+              The site sets no cookies and has no tracking. Your browser remembers two things: which study view you last used, and whether
+              you asked for a notification when a study ends. Neither leaves your computer.
             </p>
           </>
         ),

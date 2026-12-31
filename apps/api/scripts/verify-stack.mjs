@@ -12,7 +12,7 @@ import { RunStore } from "@dejaml/run-store";
 
 import { loadProviderConfig } from "@dejaml/agent-runtime";
 
-import { createApiServer, loadCases } from "../dist/index.js";
+import { createApiServer, createArxivFetcher, loadCases } from "../dist/index.js";
 import { ScriptedModel, ScriptedRuntime, ScriptedStudyProvider, STAND_IN_IMAGE_ID, paperPdf, standInAcquire } from "../dist/stand-ins.js";
 
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
@@ -53,6 +53,8 @@ const api = createApiServer({
   image: { name: "dejaml/python-cpu:0.1.0", expectedImageId: STAND_IN_IMAGE_ID },
   acquire: standInAcquire(cases[0]),
   webRoot: join(repoRoot, "apps/web/dist"),
+  arxiv: createArxivFetcher(),
+  pastStudies: true,
 });
 api.server.listen(port, "127.0.0.1", () => {
   process.stdout.write(`stand-in stack on http://127.0.0.1:${port} (sample paper: ${join(work, "paper.pdf")})\n`);

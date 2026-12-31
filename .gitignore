@@ -13,6 +13,8 @@ __pycache__/
 *.pyc
 artifacts/
 data/
+# The gallery shows exactly what is committed here.
+!site/gallery/data/
 *.log
 *.sqlite
 *.sqlite3

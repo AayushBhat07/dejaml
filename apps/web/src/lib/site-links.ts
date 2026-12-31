@@ -6,6 +6,7 @@ export const LINKS = {
   licence: "https://github.com/AayushBhat07/dejaml/blob/main/LICENSE",
   records: "https://github.com/AayushBhat07/dejaml/tree/main/acceptance/blinding/results",
   explainer: "https://aayushbhat07.github.io/dejaml/",
+  gallery: "https://aayushbhat07.github.io/dejaml/gallery/",
   preprint: "https://doi.org/10.5281/zenodo.24637406",
   author: "https://aayushbhat.vercel.app/projects/dejaml",
   linkedin: "https://www.linkedin.com/in/aayush-bhat07/",

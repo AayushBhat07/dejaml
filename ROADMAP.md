@@ -199,6 +199,24 @@ paper's facts for the repair agent, other sources for a dataset, a warning for r
 several seeds, and slow first trials.
 See `docs/phases/phase-06/subphase-06-17-first-go-gaps.md`.
 
+### 6.18 App polish — `DONE`
+
+A study can start from an arXiv link, past studies have their own page, and the browser can notify someone when their study ends.
+
+See `docs/phases/phase-06/subphase-06-18-app-polish.md`.
+
+### 6.19 Download a working copy — `DONE`
+
+A measured study leaves a zip with the paper's code, its packages and data, every fix and one Docker command that runs it.
+
+See `docs/phases/phase-06/subphase-06-19-working-copy.md`.
+
+### 6.20 Public gallery — `DONE`
+
+Chosen reports become public pages with their claim, verdict and evidence, checked and cleaned before they are copied. It starts with eight studies.
+
+See `docs/phases/phase-06/subphase-06-20-public-gallery.md`.
+
 ## Change rule
 
 If a completed sub-phase is later reverted or materially changed:

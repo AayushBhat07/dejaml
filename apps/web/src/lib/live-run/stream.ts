@@ -88,6 +88,7 @@ const CATEGORY_BY_TYPE: Record<RunEventType, Category | null> = {
   final_setup_replay: "evidence",
   repeat_runs: "evidence",
   repeat_runs_skipped: "evidence",
+  working_copy: "evidence",
   lab_closed: "lab",
   agents_unavailable: null,
   analysis_completed: null,

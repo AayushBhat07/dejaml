@@ -29,7 +29,7 @@
 // agent-free reruns; see apps/api/src/study/condition.ts.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { appendFile, copyFile, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,7 +38,7 @@ import { platformFromEnv } from "@dejaml/contracts";
 import { ImageReadiness, LabManager, loadBaseImageLock } from "@dejaml/lab-manager";
 import { ingestPdf } from "@dejaml/paper-intake";
 import { DependencyPreparer, loadCompatibilityConstraints, loadPrepPolicy } from "@dejaml/prep";
-import { DEFAULT_DATASET_POLICY } from "@dejaml/net-guard";
+import { DEFAULT_DATASET_POLICY, extractArchive } from "@dejaml/net-guard";
 import { RunStore } from "@dejaml/run-store";
 
 import {
@@ -52,6 +52,7 @@ import {
   proveBlinding,
   readinessLabImagePort,
   runMultiAgentStudy,
+  workingCopyPath,
 } from "../dist/study/index.js";
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -423,7 +424,7 @@ const networks = spawnSync("docker", ["network", "ls", "--filter", "label=dejaml
 }).stdout.trim();
 const labDirs = await readdir(join(root, "labs")).catch(() => []);
 const prepTmp = await readdir(join(root, "prep-tmp")).catch(() => []);
-const workLeft = (await readdir(join(root, "work")).catch(() => [])).filter((name) => name !== "exports");
+const workLeft = (await readdir(join(root, "work")).catch(() => [])).filter((name) => !["exports", "working-copies"].includes(name));
 check(
   "verified destruction",
   study.cleanup.verified &&
@@ -439,6 +440,36 @@ check(
   "no live agents",
   study.cleanup.liveAgents.length === 0 && agents.every((agent) => !["created", "running", "waiting"].includes(agent.status)),
 );
+
+// The downloadable working copy, used as a person would: unzip it, then its one command.
+if ((condition?.labMode ?? "locked") === "locked") {
+  const copyRoot = join(root, "copy");
+  await extractArchive(await readFile(workingCopyPath(join(root, "work"), run.id)), copyRoot);
+  const folder = join(copyRoot, (await readdir(copyRoot))[0]);
+  const caBundle = prepEnv.DEJAML_PREP_CA_BUNDLE;
+  if (caBundle) {
+    // Only for a machine whose outbound TLS is intercepted: the image build has to trust that proxy.
+    await copyFile(caBundle, join(folder, "ca.pem"));
+    await appendFile(join(folder, ".dockerignore"), "!ca.pem\n");
+    const dockerfile = await readFile(join(folder, "Dockerfile"), "utf8");
+    await writeFile(join(folder, "Dockerfile"), dockerfile.replace("\n", "\nCOPY ca.pem /ca.pem\nENV PIP_CERT=/ca.pem\n"));
+  }
+  const ran = spawnSync("docker", ["compose", "run", "--rm", "--build", "paper"], { cwd: folder, encoding: "utf8", maxBuffer: 1 << 26 });
+  const parser = study.contract.metricParser;
+  const read = () =>
+    parser.source === "json"
+      ? readFile(join(folder, "results", parser.path.replace(/^artifacts\//u, "")), "utf8").then((text) =>
+          parser.key.split(".").reduce((value, key) => value?.[key], JSON.parse(text)),
+        )
+      : Promise.resolve(Number([...ran.stdout.matchAll(new RegExp(parser.pattern, "gu"))].at(-1)?.[1]));
+  const value = ran.status === 0 ? await read().catch(() => null) : null;
+  check(
+    "the downloaded working copy runs with its one command and gives a number",
+    typeof value === "number" && Number.isFinite(value),
+    ran.status === 0 ? `working copy ${value}; the study's lab ${engineer?.metric?.value}` : ran.stderr.slice(-2_000),
+  );
+  spawnSync("docker", ["compose", "down", "--rmi", "local"], { cwd: folder });
+}
 
 store.close();
 await rm(root, { recursive: true, force: true });

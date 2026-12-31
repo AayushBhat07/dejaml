@@ -29,6 +29,8 @@ describe("start page", () => {
     const anchors = [...document.querySelectorAll<HTMLAnchorElement>('a[href^="/#"]')].map((link) => link.getAttribute("href")!.slice(2));
     expect(anchors.length).toBeGreaterThan(4);
     for (const id of anchors) expect(document.getElementById(id), id).toBeTruthy();
+    const menu = within(screen.getByRole("navigation", { name: "Main" }));
+    expect(menu.getByRole("link", { name: "Gallery" }).getAttribute("href")).toMatch(/\/dejaml\/gallery\/$/u);
     const footer = within(screen.getByRole("contentinfo"));
     expect(footer.getByRole("link", { name: "Privacy" }).getAttribute("href")).toBe("/privacy");
     expect(footer.getByRole("link", { name: "Report a problem" }).getAttribute("href")).toMatch(/\/issues$/u);

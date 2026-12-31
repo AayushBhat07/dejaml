@@ -144,6 +144,14 @@ export class RunStore {
     return rows.map((row) => this.getRun(row.id)).filter((run) => !TERMINAL_STATUSES.has(run.status));
   }
 
+  /** Every run, newest first. */
+  listRuns(page: { offset: number; limit: number }): RunSnapshot[] {
+    const rows = this.#database
+      .prepare("SELECT id FROM runs ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?")
+      .all(page.limit, page.offset) as Array<{ id: string }>;
+    return rows.map((row) => this.getRun(row.id));
+  }
+
   isTerminal(runId: string): boolean {
     return TERMINAL_STATUSES.has(this.getRun(runId).status);
   }
@@ -208,15 +216,25 @@ export class RunStore {
 
   listEvents(runId: string, afterSequence = 0): RunEvent[] {
     this.getRun(runId);
+    return this.#readEvents("sequence > ?", [runId, afterSequence]);
+  }
+
+  /** The run's events of the given types only, oldest first, so a summary never reads a whole study. */
+  listEventsOfTypes(runId: string, types: readonly string[]): RunEvent[] {
+    this.getRun(runId);
+    return types.length ? this.#readEvents(`type IN (${types.map(() => "?").join(", ")})`, [runId, ...types]) : [];
+  }
+
+  #readEvents(condition: string, parameters: Array<string | number>): RunEvent[] {
     const rows = this.#database
       .prepare(
         `SELECT id, run_id, sequence, timestamp, actor, type, status, summary,
                 evidence_json, public_payload_json
          FROM events
-         WHERE run_id = ? AND sequence > ?
+         WHERE run_id = ? AND ${condition}
          ORDER BY sequence ASC`,
       )
-      .all(runId, afterSequence) as Array<{
+      .all(...parameters) as Array<{
       id: string;
       run_id: string;
       sequence: number;

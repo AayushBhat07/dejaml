@@ -12,19 +12,22 @@ import {
   type RunClient,
   type RunInfo,
   type ServerConfig,
+  type WorkingCopy,
   type StudyOptions,
 } from "./lib/run-client";
 import { InfoPage, type InfoPageId } from "./screens/InfoPage";
 import { LiveRun } from "./screens/LiveRun";
 import { NewStudy } from "./screens/NewStudy";
+import { PastStudies } from "./screens/PastStudies";
 
 /** Events that arrive together are applied together, so a burst of output renders once. */
 const FLUSH_MS = 40;
 
 /** The page a path names. A replay build can be served from any path, so only a live server has missing pages. */
-function infoPage(live: boolean): InfoPageId | null {
+function pageAt(live: boolean): InfoPageId | "studies" | null {
   const path = window.location.pathname.replace(/\/+$/u, "");
   if (path === "/privacy" || path === "/terms") return path.slice(1) as InfoPageId;
+  if (live && path === "/studies") return "studies";
   return live && path !== "" && path !== "/index.html" ? "missing" : null;
 }
 
@@ -119,6 +122,19 @@ export function App({ client: provided }: { client?: RunClient }) {
     };
   }, [client, runId, finished]);
 
+  const [workingCopy, setWorkingCopy] = useState<WorkingCopy | null>(null);
+  useEffect(() => {
+    setWorkingCopy(null);
+    if (!runId || !finished || !client.workingCopy) return;
+    let current = true;
+    void client.workingCopy(runId).then((value) => {
+      if (current) setWorkingCopy(value);
+    });
+    return () => {
+      current = false;
+    };
+  }, [client, runId, finished]);
+
   const start = async (paper: File, options: StudyOptions) => {
     const run = await client.createRun(paper, options);
     setLog(EMPTY_LOG);
@@ -144,11 +160,19 @@ export function App({ client: provided }: { client?: RunClient }) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const page = infoPage(client.mode === "live");
+  const page = pageAt(client.mode === "live");
+  const studies = config?.pastStudies === true;
   if (page)
     return (
-      <Shell replay={null}>
-        <InfoPage page={page} />
+      <Shell replay={null} studies={studies}>
+        {page === "studies" ? (
+          <PastStudies
+            available={config ? studies : null}
+            load={(offset) => client.pastStudies?.(offset) ?? Promise.resolve({ studies: [], more: false })}
+          />
+        ) : (
+          <InfoPage page={page} />
+        )}
       </Shell>
     );
 
@@ -156,7 +180,7 @@ export function App({ client: provided }: { client?: RunClient }) {
   const native = log.events.some((event) => event.type === "agent_started" || event.type === "study_team");
   const ended = finished || log.events.some((event) => event.type === "study_result" || (!native && event.type === "lab_cleanup"));
   return (
-    <Shell replay={replay} wide={Boolean(runId)}>
+    <Shell replay={replay} wide={Boolean(runId)} studies={studies}>
       {connectionError && !finished ? (
         <p className="error" role="alert">
           {connectionError}
@@ -168,6 +192,7 @@ export function App({ client: provided }: { client?: RunClient }) {
             key={config ? "configured" : "default"}
             onStart={start}
             {...(client.checkRunnability ? { onCheck: client.checkRunnability.bind(client) } : {})}
+            {...(client.arxivPaper ? { onArxiv: client.arxivPaper.bind(client) } : {})}
             config={client.mode === "live" ? config : null}
           />
           <HomeSections />
@@ -180,11 +205,13 @@ export function App({ client: provided }: { client?: RunClient }) {
           info={info}
           reviewedCases={config?.reviewedCases ?? []}
           report={report}
+          workingCopy={workingCopy}
           replay={client.mode === "replay"}
           reportHref={client.reportUrl(runId)}
           onDownload={download}
           onCancel={() => void client.cancel(runId)}
           onNewStudy={ended ? reset : undefined}
+          pastStudies={studies}
         />
       )}
     </Shell>

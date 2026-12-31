@@ -39,6 +39,7 @@ export function YourPaper() {
               "What the agents read and wrote, with passages from your paper",
               "The experiment's logs",
               "The report",
+              "A zip of the paper's code and data to download, if there was a result",
             ].map((item) => (
               <li key={item}>
                 <Icon name="check" />
@@ -52,7 +53,7 @@ export function YourPaper() {
           <h3>The lab</h3>
           <p>The place your paper's experiment ran in is taken down when the study ends.</p>
           <ul>
-            {["The lab itself", "Its copy of the code", "Its copy of the data"].map((item) => (
+            {["The lab itself", "The code and data inside it", "Everything the run left behind"].map((item) => (
               <li key={item}>
                 <Icon name="minus" />
                 {item}

@@ -1,7 +1,9 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { readdir, readFile, rm, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, normalize, resolve, sep } from "node:path";
+import { pipeline } from "node:stream/promises";
 
 import {
   type ChatProvider,
@@ -16,10 +18,13 @@ import { MAX_PDF_BYTES } from "@dejaml/paper-intake";
 import { canonicalizeGithubRepositoryUrl } from "@dejaml/repository-intake";
 import type { StructuredModelClient } from "@dejaml/research-runtime";
 
+import { type ArxivFetcher, ArxivError, parseArxivId } from "./arxiv.js";
 import { InProcessJobDispatcher, type JobDispatcher, logUnexpected } from "./boundaries.js";
+import { listPastStudies } from "./past-studies.js";
 import { runStudy, type PipelineDependencies, type StudyReport } from "./pipeline.js";
 import type { RunnabilityChecker } from "./runnability/check.js";
 import { ChatStructuredClient } from "./structured.js";
+import { workingCopyPath } from "./study/working-copy.js";
 import {
   CASE_ID,
   type ClaimTarget,
@@ -33,6 +38,9 @@ import {
 const MAX_UPLOAD_BYTES = MAX_PDF_BYTES + 64 * 1024;
 /** Runnability checks that may fetch a repository at the same time. */
 const MAX_RUNNABILITY_CHECKS = 2;
+const MAX_ARXIV_FETCHES = 2;
+const MAX_REMEMBERED_PAPERS = 100;
+const STUDIES_PER_PAGE = 20;
 const HEARTBEAT_MS = 15_000;
 const RUN_ID_PATTERN = /^run_[a-f0-9-]{36}$/u;
 const STATIC_TYPES: Record<string, string> = {
@@ -81,6 +89,13 @@ export type ApiOptions = Omit<PipelineDependencies, "model"> & {
    * says won't run. Reviewed cases skip it. Unset: no check, no endpoint.
    */
   runnability?: RunnabilityChecker | null;
+  /** Fetches a paper for `POST /api/arxiv`. Unset: no endpoint. */
+  arxiv?: ArxivFetcher | null;
+  /**
+   * Serves `GET /api/runs`, the list of every study here. Off by default: there
+   * are no accounts, so a shared server would show each visitor everyone's papers.
+   */
+  pastStudies?: boolean;
 };
 
 export type ApiServer = {
@@ -111,14 +126,14 @@ function sendJson(response: ServerResponse, status: number, body: unknown): void
   response.end(text);
 }
 
-async function readBody(request: IncomingMessage, limit: number): Promise<Buffer> {
+async function readBody(request: IncomingMessage, limit: number, tooLarge = "The paper is larger than the 20 MB limit."): Promise<Buffer> {
   const declared = Number(request.headers["content-length"] ?? "0");
-  if (declared > limit) throw new HttpError(413, "The paper is larger than the 20 MB limit.");
+  if (declared > limit) throw new HttpError(413, tooLarge);
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of request) {
     total += (chunk as Buffer).length;
-    if (total > limit) throw new HttpError(413, "The paper is larger than the 20 MB limit.");
+    if (total > limit) throw new HttpError(413, tooLarge);
     chunks.push(chunk as Buffer);
   }
   return Buffer.concat(chunks);
@@ -160,6 +175,20 @@ async function readUpload(request: IncomingMessage): Promise<Upload> {
       return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
     },
   };
+}
+
+/** The `link` of a small JSON body. Requiring JSON also keeps other websites' forms from calling this. */
+async function readLink(request: IncomingMessage): Promise<string> {
+  if (!(request.headers["content-type"] ?? "").startsWith("application/json")) throw new HttpError(415, "Send the link as JSON.");
+  const body = await readBody(request, 4096, "The link is too long.");
+  let link: unknown;
+  try {
+    link = (JSON.parse(body.toString("utf8")) as { link?: unknown } | null)?.link;
+  } catch {
+    throw new HttpError(400, "The link could not be read.");
+  }
+  if (typeof link !== "string" || link.trim() === "") throw new HttpError(400, "Enter an arXiv link.");
+  return link;
 }
 
 type Selection = { providerId: string; model: string };
@@ -281,6 +310,8 @@ export function createApiServer(options: ApiOptions): ApiServer {
     options.providerFactory ?? ((providerId: string, model: string) => createChatProvider(options.providers, providerId, model));
   const jobs = options.jobs ?? new InProcessJobDispatcher();
   const reports = new Map<string, StudyReport>();
+  /** Papers this server fetched from arXiv, by SHA-256, so a study started with one keeps its title and ID. */
+  const arxivPapers = new Map<string, { arxivId: string; title: string | null }>();
   let busy = false;
 
   const startRun = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
@@ -343,8 +374,8 @@ export function createApiServer(options: ApiOptions): ApiServer {
       ? options.structuredModel(provider, selection.model)
       : new ChatStructuredClient(provider, selection.model);
     const runId = `run_${randomUUID()}`;
-    // Only the file's name and size are stored; the model key is never written anywhere.
-    store.createRun({ fileName: upload.fileName, bytes: upload.data.byteLength }, runId);
+    // Only the file's name, size and arXiv record are stored; the model key is never written anywhere.
+    store.createRun({ fileName: upload.fileName, bytes: upload.data.byteLength, ...arxivPapers.get(uploadSha256) }, runId);
     const accepted = jobs.submit({
       runId,
       kind: "study",
@@ -411,6 +442,50 @@ export function createApiServer(options: ApiOptions): ApiServer {
     }
   };
 
+  let fetching = 0;
+  const fetchArxiv = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+    if (!options.arxiv) throw new HttpError(404, "Not found.");
+    const id = parseArxivId(await readLink(request));
+    if (!id) throw new HttpError(400, "This is not an arXiv link. It should look like https://arxiv.org/abs/2207.07048.");
+    if (fetching >= MAX_ARXIV_FETCHES) throw new HttpError(429, "Other papers are being fetched. Try again in a moment.");
+    fetching += 1;
+    const gone = new AbortController();
+    response.once("close", () => gone.abort());
+    try {
+      const paper = await options.arxiv(id, gone.signal);
+      const sha256 = createHash("sha256").update(paper.data).digest("hex");
+      if (arxivPapers.size >= MAX_REMEMBERED_PAPERS) arxivPapers.delete(arxivPapers.keys().next().value!);
+      arxivPapers.set(sha256, { arxivId: paper.id, title: paper.title });
+      response.writeHead(200, {
+        "content-type": "application/pdf",
+        "content-length": paper.data.byteLength,
+        "content-disposition": `attachment; filename="${paper.fileName}"`,
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        "x-dejaml-file-name": paper.fileName,
+        ...(paper.title ? { "x-dejaml-paper-title": encodeURIComponent(paper.title) } : {}),
+      });
+      response.end(paper.data);
+    } catch (error) {
+      if (error instanceof ArxivError)
+        throw new HttpError(error.code === "not_found" ? 404 : error.code === "too_large" ? 413 : 502, error.message);
+      throw error;
+    } finally {
+      fetching -= 1;
+    }
+  };
+
+  const listStudies = (response: ServerResponse, url: URL): void => {
+    if (!options.pastStudies) throw new HttpError(404, "Not found.");
+    const offset = Number(url.searchParams.get("offset") ?? "0");
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new HttpError(400, "The offset must be a whole number.");
+    sendJson(
+      response,
+      200,
+      listPastStudies(store, offset, STUDIES_PER_PAGE, (caseId) => options.reviewedTargets?.get(caseId)?.paper.title),
+    );
+  };
+
   const streamEvents = (request: IncomingMessage, response: ServerResponse, runId: string, url: URL): void => {
     const lastEventId = Number(request.headers["last-event-id"] ?? Number.NaN);
     const after = Number.isInteger(lastEventId) ? lastEventId : Number(url.searchParams.get("after") ?? "0");
@@ -463,6 +538,8 @@ export function createApiServer(options: ApiOptions): ApiServer {
     const url = new URL(request.url ?? "/", "http://localhost");
     const method = request.method ?? "GET";
     if (url.pathname === "/api/runs" && method === "POST") return startRun(request, response);
+    if (url.pathname === "/api/runs" && method === "GET") return listStudies(response, url);
+    if (url.pathname === "/api/arxiv" && method === "POST") return fetchArxiv(request, response);
     if (url.pathname === "/api/runnability" && method === "POST") return checkRunnability(request, response);
     if (url.pathname === "/api/health" && method === "GET") {
       // Internal diagnostics: never secrets; answered only on the loopback interface.
@@ -476,10 +553,12 @@ export function createApiServer(options: ApiOptions): ApiServer {
         providers: publicProviders(options.providers),
         reviewedCases: publicReviewedCases(options.reviewedTargets),
         runnabilityCheck: Boolean(options.runnability),
+        arxivLinks: Boolean(options.arxiv),
+        pastStudies: options.pastStudies === true,
       });
     }
 
-    const match = /^\/api\/runs\/([^/]+)(?:\/(events|cancel|report|audit))?$/u.exec(url.pathname);
+    const match = /^\/api\/runs\/([^/]+)(?:\/(events|cancel|report|audit|working-copy))?$/u.exec(url.pathname);
     if (match) {
       const runId = match[1] ?? "";
       if (!RUN_ID_PATTERN.test(runId)) throw new HttpError(404, "Run not found.");
@@ -510,6 +589,22 @@ export function createApiServer(options: ApiOptions): ApiServer {
           "content-length": Buffer.byteLength(text),
         });
         response.end(text);
+        return;
+      }
+      if (action === "working-copy" && (method === "GET" || method === "HEAD")) {
+        const path = workingCopyPath(options.workRoot, runId);
+        const info = await stat(path).catch(() => null);
+        if (!info) throw new HttpError(404, "This study has no working copy to download.");
+        response.writeHead(200, {
+          "content-type": "application/zip",
+          "content-disposition": `attachment; filename="dejaml-working-copy-${runId}.zip"`,
+          "content-length": info.size,
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+        });
+        if (method === "HEAD") response.end();
+        // A visitor who leaves mid-download is not an error.
+        else await pipeline(createReadStream(path), response).catch(() => undefined);
         return;
       }
       if (action === "audit" && method === "GET") {

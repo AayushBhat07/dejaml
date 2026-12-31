@@ -1,6 +1,14 @@
 import { Badge, type Tone } from "../Badge";
 import { equivalenceLabel, type AgentCard, type CleanupSummary, type LabCard, type RunView } from "../../lib/live-run";
-import type { CostTime, ReportSummary, RunSpreadSummary, SettingSummary, SideTestsSummary, WorkshopSummary } from "../../lib/run-client";
+import type {
+  CostTime,
+  ReportSummary,
+  RunSpreadSummary,
+  SettingSummary,
+  SideTestsSummary,
+  WorkingCopy,
+  WorkshopSummary,
+} from "../../lib/run-client";
 import { formatMetricValue } from "./format";
 
 export const RESULTS: Record<string, { label: string; tone: Tone; explanation: string }> = {
@@ -400,6 +408,7 @@ function RunsBlock({ runs, paperValue, unit }: { runs: RunSpreadSummary; paperVa
 export function Completion({
   view,
   report,
+  workingCopy = null,
   reportHref,
   onDownload,
   onNewStudy,
@@ -407,6 +416,7 @@ export function Completion({
 }: {
   view: RunView;
   report: ReportSummary | null;
+  workingCopy?: WorkingCopy | null;
   reportHref: string | null;
   onDownload: () => void;
   onNewStudy?: (() => void) | undefined;
@@ -454,9 +464,20 @@ export function Completion({
               Download report
             </button>
           )}
+          {workingCopy ? (
+            <a className="button secondary" href={workingCopy.url} download>
+              Download working copy
+            </a>
+          ) : null}
         </div>
       </div>
       {result?.explanation ? <p className="muted small">{result.explanation}</p> : null}
+      {workingCopy ? (
+        <p className="muted small" data-testid="working-copy">
+          The working copy ({megabytes(workingCopy.bytes)} zip) has the authors&apos; code, the data, every fix and the exact packages. With
+          Docker, one command runs it on your computer.
+        </p>
+      ) : null}
       <div className="comparison">
         <Stat label="Paper reports" value={sealed ? "Sealed" : formatMetricValue(paperValue, unit)} testId="paper-value" />
         <Stat label="We observed" value={formatMetricValue(observed, unit)} testId="observed-value" />

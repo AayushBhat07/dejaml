@@ -74,10 +74,36 @@ line ends; `smoke`, `pilot` and `paper` fill the cards), then rebuild.
 | `research/progress.json` | Where the study stands. |
 | `research/build.mjs` | Writes `dist/research-paper/index.html`. `site/build.mjs` runs it. |
 
+## The gallery
+
+`gallery/` on the site lists papers DéjàML has checked, with a permanent page for
+each study at `gallery/<runId>/`. It shows only the reports in `gallery/data/`,
+which are chosen by hand:
+
+![The gallery's list of studies](../docs/media/gallery/gallery-list.png)
+
+```bash
+npm run gallery:export -w @dejaml/api -- <runId>            # asks first, then checks, cleans and copies the report
+npm run gallery:export -w @dejaml/api -- --remove <runId>   # takes a study down
+node site/gallery/build.test.mjs --preview=/tmp/gallery     # twelve sample studies, to look at
+```
+
+A study is public once its files in `gallery/data/` are on `main`. Check every
+"Not reproduced" by hand before adding it. The explainer links to the gallery
+only while it shows at least one study.
+
+| Path | What it is |
+|---|---|
+| `gallery/build.mjs` | Writes the pages, and stops if a report does not belong or a shown verdict is not its report's. |
+| `gallery/style.css` | This site's own colours, cards and fonts, copied from `index.src.html`. The app keeps its separate dark look. |
+| `gallery/wall.js` | The 3D wall above the list: each paper in a frame. It reads the list, and is removed where 3D or three.js is missing. |
+| `gallery/gallery.js` | The filters and search. |
+| `gallery/data/` | `index.json` (titles, authors, years) and one public report for each study. |
+
 ## Build and preview
 
 ```bash
-node site/build.mjs        # → site/dist/index.html + site/dist/research-paper/index.html
+node site/build.mjs        # → site/dist/index.html, site/dist/research-paper/ and site/dist/gallery/
 npx serve site/dist        # open http://localhost:3000
 ```
 

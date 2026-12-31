@@ -1,3 +1,4 @@
+import type { FinishAlert } from "../../lib/finish-alert";
 import { elapsedBetween, formatElapsed, type RunView } from "../../lib/live-run";
 import type { ConnectionState } from "../../lib/run-client";
 
@@ -17,6 +18,8 @@ export function RunHeader({
   view,
   connection,
   now,
+  alert,
+  pastStudies,
   following,
   onToggleFollow,
   onCancel,
@@ -28,6 +31,9 @@ export function RunHeader({
   view: RunView;
   connection: ConnectionState | "complete" | "replay";
   now: number;
+  /** The "tell me when it finishes" choice; null when nothing is running for real. */
+  alert: FinishAlert | null;
+  pastStudies: boolean;
   following: boolean;
   onToggleFollow: () => void;
   onCancel?: (() => void) | undefined;
@@ -51,6 +57,27 @@ export function RunHeader({
           <button type="button" className="button secondary small-button" aria-pressed={!following} onClick={onToggleFollow}>
             {following ? "Pause follow" : "Follow live"}
           </button>
+          {alert && !ended && alert.state !== "unsupported" ? (
+            <button
+              type="button"
+              className="button secondary small-button"
+              aria-pressed={alert.state === "on"}
+              disabled={alert.state === "blocked"}
+              title={
+                alert.state === "blocked"
+                  ? "Your browser blocks notifications from this page. Allow them in its site settings."
+                  : "Shows a notification when the study ends. Keep this tab open."
+              }
+              onClick={alert.toggle}
+            >
+              {alert.state === "on" ? "Will notify you" : alert.state === "blocked" ? "Notifications blocked" : "Notify me when done"}
+            </button>
+          ) : null}
+          {ended && pastStudies ? (
+            <a className="button secondary small-button" href="/studies">
+              Past studies
+            </a>
+          ) : null}
           {onCancel && !ended ? (
             <button type="button" className="button danger small-button" onClick={onCancel} disabled={cancelling}>
               {cancelling ? "Cancelling…" : "Cancel study"}

@@ -24,6 +24,7 @@ import { makePlan } from "./stages/plan.js";
 import { prepare } from "./stages/prepare.js";
 import { review } from "./stages/review.js";
 import { canOpenWorkshop, enterWorkshop } from "./stages/workshop.js";
+import { saveWorkingCopy } from "./working-copy.js";
 import type { MultiAgentDependencies, Study, StudyConclusion, StudyInput } from "./state.js";
 import { buildStudyTools } from "./tools.js";
 import { runStatusFor, terminalStageFor } from "./verdict.js";
@@ -287,6 +288,7 @@ export async function runMultiAgentStudy(input: StudyInput, deps: MultiAgentDepe
   clearTimeout(deadline);
   input.signal.removeEventListener("abort", onAbort);
   controller.signal.removeEventListener("abort", stopAgents);
+  if (!cancelled) await saveWorkingCopy(study, conclusion);
   const cleanup = await cleanUpStudy(study);
   finishRun(study, conclusion);
   return studyResult(study, conclusion, controlRerun, cleanup, sideTests);

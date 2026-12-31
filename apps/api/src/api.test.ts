@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { buildPlatformSpec, RunEventSchema, type ExperimentPlan, type RunEvent } from "@dejaml/contracts";
@@ -10,6 +10,7 @@ import { LabManager } from "@dejaml/lab-manager";
 import { RunStore } from "@dejaml/run-store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ArxivError, type ArxivFetcher } from "./arxiv.js";
 import { checkDemoAcceptance } from "./acceptance.js";
 import { loadCases, type CuratedCase } from "./cases.js";
 import type { StudyReport } from "./pipeline.js";
@@ -19,6 +20,7 @@ import { DEFAULT_STUDY_RESOURCES } from "./pipeline.js";
 import type { RunnabilityChecker, RunnabilityReport } from "./runnability/check.js";
 import { createApiServer, recoverAfterRestart, type ApiServer } from "./server.js";
 import { type ClaimTarget, fixedLabImagePort, loadClaimTarget } from "./study/index.js";
+import { workingCopyPath } from "./study/working-copy.js";
 import { paperPdf, ScriptedModel, ScriptedRuntime, ScriptedStudyProvider, STAND_IN_IMAGE_ID, standInAcquire } from "./stand-ins.js";
 
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
@@ -54,6 +56,10 @@ async function startServer(
     researchConditions?: boolean;
     /** The up-front runnability check. */
     runnability?: RunnabilityChecker;
+    /** Fetches papers for arXiv links. */
+    arxiv?: ArxivFetcher;
+    /** Lists the server's studies. */
+    pastStudies?: boolean;
   } = {},
 ): Promise<void> {
   // A private project root holding the reviewed adapter and placeholder data files.
@@ -96,6 +102,8 @@ async function startServer(
     ...(options.adminToken ? { adminToken: options.adminToken } : {}),
     ...(options.researchConditions ? { researchConditions: true } : {}),
     ...(options.runnability ? { runnability: options.runnability } : {}),
+    ...(options.arxiv ? { arxiv: options.arxiv } : {}),
+    ...(options.pastStudies ? { pastStudies: true } : {}),
     ...(options.autonomous
       ? {
           multiAgent: {
@@ -195,6 +203,18 @@ describe("Run API", () => {
       expect(types).toContain(expected);
     }
     expect(types.indexOf("lab_engineer:lab_cleanup")).toBeGreaterThan(types.indexOf("result_verifier:comparison_completed"));
+
+    // A curated run saves no working copy; one that is there is served as a zip.
+    expect((await fetch(`${base}/api/runs/${runId}/working-copy`)).status).toBe(404);
+    const copy = workingCopyPath(join(work, "data"), runId);
+    await mkdir(dirname(copy), { recursive: true });
+    await writeFile(copy, "zip bytes");
+    const head = await fetch(`${base}/api/runs/${runId}/working-copy`, { method: "HEAD" });
+    expect([head.status, head.headers.get("content-length")]).toEqual([200, "9"]);
+    const download = await fetch(`${base}/api/runs/${runId}/working-copy`);
+    expect(download.headers.get("content-disposition")).toContain(`dejaml-working-copy-${runId}.zip`);
+    expect(await download.text()).toBe("zip bytes");
+    await rm(dirname(copy), { recursive: true });
 
     const snapshot = (await (await fetch(`${base}/api/runs/${runId}`)).json()) as { status: string };
     expect(snapshot.status).toBe("completed");
@@ -1000,6 +1020,49 @@ describe("Run API", () => {
     const body = (await response.json()) as Record<string, unknown>;
     expect(body.ok).toBe(true);
     expect(JSON.stringify(body)).not.toMatch(/api[_-]?key|authorization|sk-/iu);
+  });
+
+  it("fetches a paper by arXiv link, and lists the study started with it under its title", async () => {
+    const asked: string[] = [];
+    await startServer({
+      pastStudies: true,
+      arxiv: async (id) => {
+        asked.push(id);
+        if (id === "2207.99999") throw new ArxivError("not_found", "arXiv has no PDF for 2207.99999. Check the ID.");
+        return { id: "2207.07048v1", title: "Leakage & the Crisis – été", fileName: "arXiv-2207.07048v1.pdf", data: await paperPdf() };
+      },
+    });
+    const fetchLink = (body: unknown, type = "application/json") =>
+      fetch(`${base}/api/arxiv`, { method: "POST", headers: { "content-type": type }, body: JSON.stringify(body) });
+    expect((await fetchLink({ link: "http://169.254.169.254/latest" })).status).toBe(400);
+    expect((await fetchLink({ link: "https://arxiv.org.evil.example/abs/2207.07048" })).status).toBe(400);
+    expect((await fetchLink({ link: 7 })).status).toBe(400);
+    expect((await fetchLink({ link: "2207.07048" }, "text/plain")).status).toBe(415);
+    expect(asked).toEqual([]);
+    expect((await fetchLink({ link: "2207.99999" })).status).toBe(404);
+
+    const response = await fetchLink({ link: "https://arxiv.org/abs/2207.07048" });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-dejaml-file-name")).toBe("arXiv-2207.07048v1.pdf");
+    const accepted = await upload(new Uint8Array(await response.arrayBuffer()), "arXiv-2207.07048v1.pdf");
+    const { runId } = (await accepted.json()) as { runId: string };
+    const running = (await (await fetch(`${base}/api/runs`)).json()) as { studies: Array<Record<string, unknown>> };
+    expect(running.studies[0]).toMatchObject({ runId, result: null, finishedAt: null, comparison: null });
+    await collectEvents(runId);
+    await api.idle();
+    const listed = (await (await fetch(`${base}/api/runs`)).json()) as { studies: Array<Record<string, unknown>>; more: boolean };
+    expect(listed.more).toBe(false);
+    expect(listed.studies).toHaveLength(1);
+    expect(listed.studies[0]).toMatchObject({ runId, title: "Leakage & the Crisis – été", arxivId: "2207.07048v1" });
+    expect(listed.studies[0]!.result).toBeTruthy();
+    expect((await fetch(`${base}/api/runs?offset=-1`)).status).toBe(400);
+  });
+
+  it("has no study list and no arXiv route unless the server turns them on", async () => {
+    await startServer();
+    expect((await fetch(`${base}/api/runs`)).status).toBe(404);
+    expect((await fetch(`${base}/api/arxiv`, { method: "POST", body: "{}" })).status).toBe(404);
+    expect(await (await fetch(`${base}/api/config`)).json()).toMatchObject({ arxivLinks: false, pastStudies: false });
   });
 
   it("rejects bad uploads, a second concurrent study, and unknown runs", async () => {

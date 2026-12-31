@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { Badge } from "../components/Badge";
+import { ArxivField } from "../components/ArxivField";
 import { FileDrop } from "../components/FileDrop";
 import { ExplodedLab } from "../components/lab/ExplodedLab";
 import { RunnabilityPanel } from "../components/RunnabilityPanel";
@@ -50,11 +51,14 @@ function ClaimSummary({ item }: { item: ReviewedCase }) {
 export function NewStudy({
   onStart,
   onCheck,
+  onArxiv,
   config = null,
 }: {
   onStart: (paper: File, options: StudyOptions) => Promise<void>;
   /** The server's free up-front runnability check; offered only when the server has it. */
   onCheck?: (paper: File, repositoryUrl?: string) => Promise<RunnabilityReport>;
+  /** Downloads the paper an arXiv link names; offered only when the server can. */
+  onArxiv?: (link: string) => Promise<File>;
   /** Live server settings; null in replay mode, where no model is called. */
   config?: ServerConfig | null;
 }) {
@@ -118,7 +122,7 @@ export function NewStudy({
     setModelName(providers.find((item) => item.id === id)?.models[0] ?? "");
   };
 
-  const choose = async (file: File) => {
+  const choose = async (file: File): Promise<void> => {
     setChecking(true);
     setError(null);
     setPaper(null);
@@ -177,6 +181,7 @@ export function NewStudy({
       <div className="hero-form stack" id="new-study">
         <h2>New study</h2>
         <FileDrop onFile={choose} disabled={starting} compact={paper !== null} />
+        {onArxiv && config?.arxivLinks ? <ArxivField onFetch={onArxiv} onPaper={choose} disabled={starting} /> : null}
         {checking ? <p className="muted small">Checking the file…</p> : null}
         {error ? (
           <p className="error" role="alert">

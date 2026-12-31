@@ -1,9 +1,13 @@
 // Builds the "Inside DéjàML" explainer and its Research Road page.
 //   node site/build.mjs                    → site/dist/index.html + site/dist/research-paper/index.html (see research/build.mjs)
+//                                          + site/dist/gallery/ (see gallery/build.mjs)
 //   node site/build.mjs --paper=URL        points the "Research paper" links somewhere else; --paper=none hides them
 // Sources: index.src.html (markup + CSS, page head before the skip link) and js/NN_*.js (concatenated, in order, into one module scope).
 // three.js r169 loads from jsDelivr and the fonts from Google Fonts; the robot model is embedded, so the page needs no other files.
 import { readFileSync, writeFileSync, readdirSync, mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+import { buildGallery } from "./gallery/build.mjs";
 
 const here = new URL("./", import.meta.url);
 const arg = (k) => process.argv.find((x) => x.startsWith(`--${k}=`))?.slice(k.length + 3);
@@ -31,6 +35,9 @@ html = paper !== "none"
       .replace(/<li><a href="__PAPER_URL__">[^<]*<\/a><\/li>/g, "")
       .replace(/<a class="btn ghost" href="__PAPER_URL__">[^<]*<\/a>/g, "");
 if (html.includes("__PAPER_URL__")) throw new Error("a Research paper link was left without a URL");
+// the public gallery; the explainer links to it once it shows a study
+const studies = buildGallery({ outDir: fileURLToPath(new URL("./dist/gallery/", here)) });
+if (studies === 0) html = html.replace(/<li><a href="gallery\/">[^<]*<\/a><\/li>/g, "");
 
 // index.src.html is a page body with its head material first; wrap it in a full document
 const [head, ...rest] = html.split(/(?=<a class="skip")/);
@@ -45,6 +52,7 @@ const doc =
 mkdirSync(new URL("./dist/", here), { recursive: true });
 writeFileSync(new URL("./dist/index.html", here), doc);
 console.log(`site/dist/index.html ${(doc.length / 1024).toFixed(0)} KB · ${parts.join(" + ")}`);
+console.log(`site/dist/gallery/ ${studies} ${studies === 1 ? "study" : "studies"}`);
 
 // the Research Road page, linked from the explainer
 await import("./research/build.mjs");

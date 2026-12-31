@@ -9,6 +9,15 @@ in [docs/phases/](docs/phases/).
 
 ### Added
 
+- Download a working copy of a measured study: a zip with the authors' code, the
+  repairs, the data and pinned packages, run by one Docker command.
+- Public gallery on the site (`site/gallery/`), filled with
+  `npm run gallery:export -w @dejaml/api`, which refuses unrevealed or unproven
+  studies and takes out private details. It starts with eight studies.
+  Its papers hang on a 3D wall above a searchable list, and the app's top menu
+  links to it.
+- Start a study from an arXiv link, a past studies page (`/studies`, on by default
+  only on a loopback server), and an optional browser notification when a study ends.
 - First ten gaps from the test on unseen papers (#41): a rejected repair gets one
   more visit to the workshop, settings are no longer hidden with the result,
   split repository links and repositories up to 1 GiB work, another source is

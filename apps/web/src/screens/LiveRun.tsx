@@ -6,15 +6,16 @@ import { LabView } from "../components/lab/LabView";
 import { ActivityStream } from "../components/live/ActivityStream";
 import { AgentRoster } from "../components/live/AgentRoster";
 import { BlindingPanel } from "../components/live/BlindingPanel";
-import { Completion } from "../components/live/Completion";
+import { Completion, RESULTS } from "../components/live/Completion";
 import { useNow } from "../components/live/format";
 import { LabPanel } from "../components/live/LabPanel";
 import { RunHeader } from "../components/live/RunHeader";
 import type { EventLog } from "../lib/event-log";
 import { campusModel } from "../lib/campus";
 import { findingsFor } from "../lib/lab";
+import { FINISHED, useFinishAlert } from "../lib/finish-alert";
 import { analyzeRun } from "../lib/live-run";
-import type { ConnectionState, ReportSummary, ReviewedCase, RunInfo } from "../lib/run-client";
+import type { ConnectionState, ReportSummary, ReviewedCase, RunInfo, WorkingCopy } from "../lib/run-client";
 
 /**
  * Older recordings (made before studies were blinded) carry their comparison in
@@ -72,11 +73,13 @@ export function LiveRun({
   info = null,
   reviewedCases = [],
   report = null,
+  workingCopy = null,
   replay = false,
   reportHref,
   onDownload,
   onCancel,
   onNewStudy,
+  pastStudies = false,
   initialLayout,
 }: {
   runId: string;
@@ -85,11 +88,14 @@ export function LiveRun({
   info?: RunInfo | null;
   reviewedCases?: readonly ReviewedCase[];
   report?: ReportSummary | null;
+  workingCopy?: WorkingCopy | null;
   replay?: boolean;
   reportHref: string | null;
   onDownload: () => void;
   onCancel?: () => void;
   onNewStudy?: (() => void) | undefined;
+  /** Offer the past studies page once this study has ended. */
+  pastStudies?: boolean;
   initialLayout?: LiveRunLayout;
 }) {
   const view = useMemo(() => analyzeRun(log.events), [log.events]);
@@ -115,7 +121,9 @@ export function LiveRun({
 
   const reviewed = reviewedCases.find((item) => item.caseId === view.caseId) ?? null;
   const fileName = info?.fileName ?? view.paperFileName;
-  const title = reviewed?.paperTitle ?? fileName ?? "New study";
+  const title = reviewed?.paperTitle ?? info?.title ?? fileName ?? "New study";
+  const finishedLabel = view.finished ? (RESULTS[view.result?.status ?? ""]?.label ?? FINISHED) : null;
+  const alert = useFinishAlert({ title, result: finishedLabel, started: log.events.length > 0, enabled: !replay });
   const claim = view.claim;
   // The claim without its value: the paper's number is sealed and shown only in the Blinding panel after the reveal.
   const subtitle = claim
@@ -140,6 +148,7 @@ export function LiveRun({
     <Completion
       view={view}
       report={summary}
+      workingCopy={workingCopy}
       reportHref={reportHref}
       onDownload={onDownload}
       onNewStudy={onNewStudy}
@@ -156,6 +165,8 @@ export function LiveRun({
         view={view}
         connection={replay ? "replay" : view.finished && connection === "closed" ? "complete" : connection}
         now={now}
+        alert={replay ? null : alert}
+        pastStudies={pastStudies}
         following={following}
         onToggleFollow={() => setFollowing((current) => !current)}
         onCancel={cancel}
