@@ -28,11 +28,11 @@ pinned `dejaml/python-cpu:0.1.0` image, and the case dataset in
 | `DEJAML_LAB_AGENT_ENABLED` | enabled | Set to `0` for the original deterministic lab path. |
 | `DEJAML_AUTONOMOUS` | enabled | Papers without a reviewed case go to the multi-agent study. Set to `0` to keep them inconclusive. |
 | `DEJAML_PLATFORM` / `DEJAML_PYTHON_VERSION` | `auto` / `3.11` | Lab platform (`auto` = the Docker host: Apple Silicon → `linux/arm64`, Intel → `linux/amd64`; or `linux/amd64`, `linux/arm64`, `apple-silicon-dev`, `intel-dev`, `aws-cpu`). |
-| `DEJAML_LAB_ENGINEERS` / `DEJAML_MAX_REPLANS` | `1` / `2` | Independent Lab Engineers per study (1 to 3), each in its own offline lab; typed re-plans per study. |
+| `DEJAML_LAB_ENGINEERS` / `DEJAML_MAX_REPLANS` | `1` / `2` | Independent Lab Engineers per study (1 to 3), each in its own offline lab; typed re-plans per study. `0` also stops the one return to the online workshop. |
 | `DEJAML_STUDY_MAX_MINUTES` / `DEJAML_COMMAND_TIMEOUT_SECONDS` / `DEJAML_LAB_TIMEOUT_SECONDS` | `180` / `900` / `1800` | Study deadline, per-command limit, and lab lifetime. |
 | `DEJAML_PREP_ENABLED`, `DEJAML_PREP_IMAGES`, `DEJAML_PREP_PULL`, `DEJAML_PREP_RESOLVER_MODE`, `DEJAML_PREP_MAX_*_MB`, `DEJAML_PREP_MIN_FREE_MB`, `DEJAML_PREP_ALLOWED_HOSTS`, `DEJAML_PREP_CA_BUNDLE` | enabled | The egress-restricted, CPU-only, digest-pinned wheel download zone and its disk bounds. Compatibility constraints come only from `config/compatibility-constraints.txt`. |
 | `DEJAML_DATASET_ALLOWED_HOSTS` | empty | Dataset hosts the study may download from over HTTPS. Empty refuses every download. |
-| `DEJAML_WORKSHOP` | disabled | Set to `1` to let open papers that cannot run be repaired once in the online workshop, then measured offline ([design](../../docs/phases/phase-06/subphase-06-14-online-workshop.md)). |
+| `DEJAML_WORKSHOP` | disabled | Set to `1` to let open papers that cannot run be repaired in the online workshop, then measured offline ([design](../../docs/phases/phase-06/subphase-06-14-online-workshop.md)). |
 | `DEJAML_WORKSHOP_ALLOWED_HOSTS` | none | More sites the workshop may reach, by exact name. |
 | `DEJAML_RUNNABILITY_CHECK` | enabled | The free up-front runnability check (`POST /api/runnability`). Open studies it says won't run are refused with `422`. Set to `0` to turn it off. |
 

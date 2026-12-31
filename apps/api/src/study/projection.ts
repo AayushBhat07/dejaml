@@ -21,6 +21,7 @@ import { findValue, type SealedTarget, withholdValue } from "./blinding.js";
  * own, so the report shows exactly what the agents and labs saw.
  */
 
+const MAX_TEXT_BYTES = 256 * 1024 * 1024;
 const DOC_EXTENSIONS = [".md", ".markdown", ".rst", ".txt"];
 
 export type Projection = {
@@ -99,7 +100,8 @@ export async function projectRepository(input: { sourceDir: string; destinationD
       } else if (item.isFile()) {
         const raw = await readFile(from);
         let out: Uint8Array = raw;
-        const binary = raw.subarray(0, 1024).includes(0);
+        // A file this large is data, and too long for one string: it is copied as it is.
+        const binary = raw.length > MAX_TEXT_BYTES || raw.subarray(0, 1024).includes(0);
         const lower = rel.toLowerCase();
         if (!binary && lower.endsWith(".ipynb")) {
           const stripped = stripNotebook(raw.toString("utf8"), sealed);

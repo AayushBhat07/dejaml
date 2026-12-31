@@ -141,6 +141,7 @@ const REPAIR_KINDS: Record<string, string> = {
   gpu_to_cpu: "GPU to CPU",
   data_location: "Data location",
   output: "Saving the metric",
+  seed_option: "Seed option",
 };
 
 function megabytes(bytes: number): string {
@@ -178,6 +179,19 @@ function WorkshopBlock({ workshop, measured }: { workshop: WorkshopSummary; meas
           ) : (
             <p className="small">No file of the paper&apos;s code was changed.</p>
           )}
+          {workshop.dataSources?.length ? (
+            <ul className="scope-list small" data-testid="workshop-data-sources">
+              {workshop.dataSources.map((item) => (
+                <li key={`${item.name} ${item.source}`}>
+                  Data: {item.name} from {item.source}
+                  {item.sameAsPaper ? "" : ", not the source the paper names"}. It has {item.shape}
+                  {item.paperShape
+                    ? `; the paper says ${item.paperShape}${item.shapeMatches === false ? ", which does not match" : ""}.`
+                    : "; the paper gives no size."}
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {workshop.modelFiles.length ? (
             <p className="small">Files that look like trained models: {workshop.modelFiles.join(", ")}</p>
           ) : null}
@@ -199,6 +213,22 @@ function WorkshopBlock({ workshop, measured }: { workshop: WorkshopSummary; meas
               .map((item, index) => `# ${index + 1}. ${item.purpose} (exit ${String(item.exitCode)})\n${item.script}`)
               .join("\n\n")}
           </pre>
+        </details>
+      ) : null}
+      {workshop.earlier ? (
+        <details className="small" data-testid="workshop-earlier">
+          <summary>
+            This was its second try. The first{" "}
+            {workshop.earlier.measured.length ? `measured ${workshop.earlier.measured.join(", ")} and ` : ""}
+            was not accepted.
+          </summary>
+          <p>{workshop.earlier.reason}</p>
+          {workshop.earlier.summary ? <p className="muted">{workshop.earlier.summary}</p> : null}
+          {workshop.earlier.diff ? (
+            <pre className="mono" style={{ overflow: "auto", maxHeight: "24rem" }}>
+              {workshop.earlier.diff}
+            </pre>
+          ) : null}
         </details>
       ) : null}
       {workshop.sites.length ? (

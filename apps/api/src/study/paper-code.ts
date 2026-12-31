@@ -53,10 +53,20 @@ const OpenClaimSchema = PaperClaimSchema.extend({
     .default(null)
     .describe("The ± the paper prints for this very number, or null when it prints none. Never one you worked out."),
   settings: z.array(PaperSettingSchema).max(12).default([]),
+  runsAveraged: z
+    .number()
+    .int()
+    .min(2)
+    .max(1_000)
+    .nullable()
+    .default(null)
+    .describe(
+      "How many runs or seeds the paper says this number averages; null when it does not say. Folds of one cross-validation are not runs.",
+    ),
 });
 export const OpenPaperClaimResultSchema = PaperClaimResultSchema.extend({ claim: OpenClaimSchema.nullable() });
-/** The claim of an open study; older and reviewed studies carry neither field. */
-export type OpenClaim = PaperClaim & Partial<Pick<z.infer<typeof OpenClaimSchema>, "reportedSpread" | "settings">>;
+/** The claim of an open study; older and reviewed studies carry none of these fields. */
+export type OpenClaim = PaperClaim & Partial<Pick<z.infer<typeof OpenClaimSchema>, "reportedSpread" | "settings" | "runsAveraged">>;
 
 const SettingCheckSchema = z.object({
   id: z.string().min(1).max(10).describe("The id of the paper setting."),
@@ -90,14 +100,51 @@ export type SettingCheck = {
 export const ANALYST_SETTINGS = [
   "settings: list up to 12 settings the paper states that shape this number: dataset version, split, metric definition, preprocessing, model variant, hyperparameters, how the final model or the number of rounds, epochs or layers is chosen (model_selection), training, and how many runs are averaged. Give each its rule or value, not only its topic: write which criterion selects the model, not that a validation set is used. Never put a result in a setting.",
   "reportedSpread: when the paper prints a ± for this very number, give it and what the paper says it is; otherwise null.",
+  "runsAveraged: when the paper says this number is the mean of several runs or seeds, give how many; otherwise null.",
 ].join("\n");
 
 export const PLANNER_SETTINGS =
-  "settingChecks: for every entry of paperSettings, read the code and say whether running it as you plan matches the paper, differs, or cannot be found, with the deciding lines copied verbatim from the repository. Look at defaults, at the arguments your command passes, and at the authors' own run scripts. Report a difference even when it seems harmless; a difference is never a reason to block, and never change the code to remove it. Do this also when you finish blocked.";
+  "settingChecks: for every entry of paperSettings, read the code and say whether running it as you plan matches the paper, differs, or cannot be found, with the deciding lines copied verbatim from the repository. Look at defaults, at the arguments your command passes, and at the authors' own run scripts. Report a difference even when it seems harmless; a difference is never a reason to block, and never change the code to remove it. Do this also when you finish blocked. A number shown as [withheld] in a setting is hidden on purpose: never guess it. Use the value the repository gives that setting; when it gives none and your command needs it, finish blocked and name the setting.";
 
 /** Only open studies in the ordinary blind condition compare the paper with the code. */
 export function comparesCode(study: { target: unknown; condition: StudyCondition }): boolean {
   return !study.target && isDefaultCondition(study.condition);
+}
+
+/** How many runs the paper says its number averages, in an open study; null when it does not say. */
+export function paperRuns(study: {
+  target: unknown;
+  condition: StudyCondition;
+  paperOut?: { result?: { claim?: PaperClaim | null } | null } | null;
+}): number | null {
+  return comparesCode(study) ? ((study.paperOut?.result?.claim as OpenClaim | null | undefined)?.runsAveraged ?? null) : null;
+}
+
+/** The paper's number of runs when one approved command does not already make them all; null when there is nothing left to average. */
+export function runsLeftToCode(
+  study: Parameters<typeof paperRuns>[0] & {
+    planOut?: { settingChecks?: SettingCheck[] | null; workshop?: { outcome: string; runsInCommand: number } | null } | null;
+  },
+): number | null {
+  const stated = paperRuns(study);
+  const { workshop, settingChecks } = study.planOut ?? {};
+  if (stated === null) return null;
+  const covered =
+    workshop?.outcome === "frozen"
+      ? workshop.runsInCommand >= stated
+      : (settingChecks ?? []).some((item) => item.kind === "runs_or_seeds" && item.status === "matches");
+  return covered ? null : stated;
+}
+
+/** One rule for every blind Reviewer, so a paper's text and its script cannot each rule the other out. */
+export const SEVERAL_RUNS =
+  "The paper says its number averages `paperRuns` runs. The approved command is one run of the authors' script, and code repeats it with other seeds when it can (repeatRuns). That the script or this run makes fewer runs than the paper is not a reason for `not_equivalent` or `insufficient_evidence`: judge the single run against the authors' script, name the difference in your notes, and give at most `partially_equivalent`. Code states the number of runs next to the result. A script or wrapper changed to loop over more runs than the authors' script makes is still a change to judge as usual.";
+
+/** What the result must say when it averages fewer runs than the paper; the runs that count are the ones with a value. */
+export function fewerRuns(stated: number | null, made: number): string | null {
+  return stated !== null && made > 0 && made < stated
+    ? `the paper's number averages ${stated} runs, and this result ${made === 1 ? "is one run" : `averages ${made}`}`
+    : null;
 }
 
 /** Problems with what the analyst quoted, so it can fix them before finishing. */

@@ -38,6 +38,8 @@ export const PaperPageSchema = z.object({
   pageNumber: z.number().int().positive(),
   text: z.string(),
   charCount: z.number().int().nonnegative(),
+  /** Web addresses behind the page's clickable links; printed text often splits or hides them. */
+  links: z.array(z.string().min(1).max(2_000)).max(500).optional(),
 });
 
 export const PaperDocumentSchema = z.object({
@@ -66,6 +68,8 @@ export const RepositoryCandidateSchema = z
     ),
     /** The person starting the study named this repository; it may not appear in the paper. */
     providedByUser: z.boolean().optional(),
+    /** Put together from a link the text breaks at a space, so it may be a wrong guess until GitHub confirms it. */
+    unconfirmed: z.literal(true).optional(),
   })
   .refine((value) => value.providedByUser === true || value.occurrences.length > 0, {
     message: "a repository found in the paper needs at least one occurrence",

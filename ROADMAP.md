@@ -191,6 +191,14 @@ For an open paper, the settings the paper states are compared with the pinned co
 
 See `docs/phases/phase-06/subphase-06-16-paper-code-check.md`.
 
+### 6.17 Gaps found by the first-go test — `IN PROGRESS`
+
+Ten unseen papers were run once each and four gave a number. This fixes the first ten of the gaps in issue #41: one return
+to the workshop, settings hidden by mistake, optional large datasets, split repository links, the repository size limit, the
+paper's facts for the repair agent, other sources for a dataset, a warning for results shown only in charts, averages over
+several seeds, and slow first trials.
+See `docs/phases/phase-06/subphase-06-17-first-go-gaps.md`.
+
 ## Change rule
 
 If a completed sub-phase is later reverted or materially changed:

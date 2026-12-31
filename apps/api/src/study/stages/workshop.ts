@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { sha256Hex } from "@dejaml/run-store";
 
@@ -7,7 +7,8 @@ import { carriesTargetValue, sealedView, withhold } from "../blinding-session.js
 import { executionClaim } from "../blinding.js";
 import { isDefaultCondition } from "../condition.js";
 import { checkExcerpt, reconcile } from "../contract.js";
-import { toleranceFor } from "../paper-code.js";
+import { comparesCode, paperRuns, paperSettings, toleranceFor } from "../paper-code.js";
+import { replanGuidance } from "../replan.js";
 import type { Plan } from "../roles.js";
 import { errorText } from "../stage-runner.js";
 import type { PlanStageOutput, Study } from "../state.js";
@@ -92,6 +93,8 @@ function emptyRecord(study: Study, live: LiveWorkshop | null, reasons: string[])
     trials: live?.trials ?? 0,
     summary: null,
     changes: [],
+    dataSources: [],
+    runsInCommand: 1,
     files: [],
     diff: "",
     diffSha256: null,
@@ -114,6 +117,8 @@ function recordOf(study: Study, live: LiveWorkshop, repair: Repair, trial: Repai
     python: trial.python,
     summary: repair.summary,
     changes: repair.changes,
+    dataSources: repair.dataSources,
+    runsInCommand: repair.runsInCommand,
     files: repository.changes.map(({ path, change, bytes, sha256 }) => ({ path, change, bytes, sha256 })),
     diff: repository.diff,
     diffSha256: sha256Hex(repository.diff),
@@ -175,21 +180,41 @@ export async function planInWorkshop(study: Study): Promise<PlanStageOutput> {
     reconcileErrors: record.reasons,
     workshop: record,
   });
+  const before = study.planOut?.workshop?.outcome === "frozen" ? study.planOut : null;
+  const asked = replanGuidance(study)
+    .filter((item) => item.reason !== "workshop_repair")
+    .at(-1);
+  const frozen = ctx.repaired;
+  const resume =
+    before?.plan && frozen
+      ? {
+          repositoryDir: frozen.repositoryDir,
+          dataDir: frozen.dataDir,
+          environmentDir: frozen.environmentDir,
+          python: before.plan.python,
+          adapter: before.plan.adapter ? { name: basename(before.plan.adapter.path), content: before.plan.adapter.content } : null,
+        }
+      : null;
+  // The frozen files move into the new sandbox, so nothing may use them from here on.
+  ctx.repaired = null;
+  const measured = (study.execOut?.engineers ?? []).map((item) => item.value);
+  const earlier = before?.workshop && asked ? { earlier: { reason: String(asked.guidance), measured, record: before.workshop } } : {};
   let session;
   try {
     session = await port.open({
       runId,
       platform: config.platform.containerPlatform,
       repositoryDir: ctx.projection!.dir,
+      resume,
       signal: study.signal,
     });
   } catch (error) {
     if (study.signal.aborted) throw error;
     const reason = `the online workshop could not start: ${errorText(error)}`;
     event("workshop_refused", "warning", reason, {});
-    return stopped("", "failed", emptyRecord(study, null, [reason]));
+    return stopped("", "failed", { ...emptyRecord(study, null, [reason]), ...earlier });
   }
-  const live: LiveWorkshop = { session, trial: null, commands: 0, trials: 0, scripts: [] };
+  const live: LiveWorkshop = { session, trial: null, commands: 0, trials: 0, scripts: resume ? [...before!.workshop!.scripts] : [] };
   ctx.workshop = live;
   let output: PlanStageOutput;
   try {
@@ -208,6 +233,23 @@ export async function planInWorkshop(study: Study): Promise<PlanStageOutput> {
         claim: executionClaim(claim, sealedView(study)),
         repository,
         blockers: blockersOf(study),
+        // The workshop has to find the data, so it gets every fact the paper states about it.
+        ...(comparesCode(study) ? { paperSettings: withhold(study, paperSettings(claim)), paperRuns: paperRuns(study) } : {}),
+        ...(resume
+          ? {
+              previousAttempt: withhold(study, {
+                reason: asked?.guidance ?? null,
+                evidence: asked?.evidence ?? null,
+                command: before!.plan!.command.argv,
+                metricParser: before!.plan!.metricParser,
+                entrypoint: before!.plan!.entrypoint,
+                changes: before!.workshop!.changes,
+                adapter: before!.plan!.adapter
+                  ? { path: before!.plan!.adapter.path, why: before!.plan!.adapter.why, differences: before!.plan!.adapter.differences }
+                  : null,
+              }),
+            }
+          : {}),
         allowedHosts: port.allowedHosts,
         lab: {
           platform: config.platform.containerPlatform,
@@ -272,7 +314,7 @@ export async function planInWorkshop(study: Study): Promise<PlanStageOutput> {
         };
       }
     }
-    output.workshop!.sites = await session.sites().catch(() => []);
+    Object.assign(output.workshop!, { sites: await session.sites().catch(() => []), ...earlier });
   } finally {
     ctx.workshop = null;
     const cleanup = await session.close();
@@ -353,6 +395,8 @@ export function repairView(record: WorkshopRecord): Record<string, unknown> {
     reasons: _reasons,
     blockers: _blockers,
     summary: _summary,
+    // The Reviewer judges this run alone.
+    earlier: _earlier,
     ...rest
   } = record;
   return {

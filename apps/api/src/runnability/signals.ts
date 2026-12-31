@@ -76,6 +76,9 @@ const HEAVY_DATASETS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bplaces365\b/iu, "Places365"],
 ];
 
+/** Titles in nearly every bibliography; citing them is not using the dataset. */
+const HEAVY_TITLES = /image ?net classification with deep|image ?net: a large[- ]scale|image ?net large scale visual recognition/giu;
+
 const CLASSIC_FRAMEWORKS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^(scikit-learn|sklearn)$/u, "scikit-learn"],
   [/^xgboost$/u, "XGBoost"],
@@ -138,6 +141,21 @@ function extension(path: string): string {
 function clip(text: string, max = 120): string {
   const flat = text.replace(/\s+/gu, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+const RESULT_WORD =
+  /\b(accurac\w*|f1|auc|auroc|roc|precision|recall|rmse|mse|mae|r2|r²|nll|log-?likelihood|crps|errors?|loss|scores?|coverage|sensitivity|specificity|mape|iou|nmi|ari)\b/iu;
+
+/** Whether any sentence or table reports a result as a number; false when the results are only in charts. */
+export function reportsNumbers(pages: readonly { text: string }[]): boolean {
+  return pages.some((page) => {
+    // Some PDFs put spaces around the decimal point.
+    const text = page.text.replace(/(\d) ?\. ?(\d)/gu, "$1.$2");
+    if (/(?:(?<![\w.])\d{1,3}\.\d+(?: ?± ?\d+\.\d+| ?\(\d+\.\d+\))?\s+){3}/u.test(text)) return true;
+    return [...text.matchAll(/(?<![\w.])(?:\d{1,3}\.\d{1,4}(?![\w./])|\d{1,3} ?%)/gu)].some((match) =>
+      RESULT_WORD.test(text.slice(Math.max(0, match.index - 80), match.index + match[0].length + 40)),
+    );
+  });
 }
 
 function firstPaperMatch(pages: readonly { pageNumber: number; text: string }[], pattern: RegExp): string | null {
@@ -373,12 +391,13 @@ export function assessSignals(input: {
       docHeavy.push(name);
     }
   }
-  const paperHeavy = [
-    ...new Set([
-      ...docHeavy,
-      ...HEAVY_DATASETS.filter(([pattern]) => pages.some((page) => usedFor(pattern, page.text))).map(([, name]) => name),
-    ]),
-  ];
+  const named = HEAVY_DATASETS.filter(([pattern]) => pages.some((page) => usedFor(pattern, page.text.replace(HEAVY_TITLES, "")))).map(
+    ([, name]) => name,
+  );
+  // A library may only offer a loader for a dataset; it stops a study only when the paper itself works with it.
+  const blockingHeavy = repoHeavy.filter((name) => named.includes(name));
+  const optionalHeavy = repoHeavy.filter((name) => !named.includes(name));
+  const paperHeavy = [...new Set([...docHeavy, ...named])];
   const bundled = repo.files.filter((file) => DATA_EXTENSIONS.test(file.path) && file.bytes > 0);
   const links: URL[] = [];
   for (const page of pages) links.push(...datasetLinks(page.text));
@@ -388,12 +407,12 @@ export function assessSignals(input: {
   const interactive = hosts.filter((host) => INTERACTIVE_HOSTS.test(host));
   const downloaders = codeTexts.filter(([, text]) => RUNTIME_DOWNLOADERS.test(text)).map(([path]) => path);
 
-  if (repoHeavy.length > 0) {
+  if (blockingHeavy.length > 0) {
     add({
       id: "dataset",
       label: "Dataset",
       status: "block",
-      detail: `The code uses ${list(repoHeavy)}, far too large to fetch and train on in a CPU lab.`,
+      detail: `The paper and its code use ${list(blockingHeavy)}, far too large to fetch and train on in a CPU lab.`,
       evidence: heavyEvidence,
     });
   } else if (bundled.length > 0) {
@@ -446,7 +465,13 @@ export function assessSignals(input: {
       evidence: [],
     });
   }
-  if (repoHeavy.length === 0 && paperHeavy.length > 0) {
+  if (blockingHeavy.length === 0 && optionalHeavy.length > 0) {
+    const finding = findings.at(-1)!;
+    finding.detail += ` The code can also load ${list(optionalHeavy)}, which the paper does not mention; an experiment that needs it won't fit on a CPU.`;
+    finding.evidence = [...finding.evidence, ...heavyEvidence].slice(0, 4);
+    if (finding.status === "ok") finding.status = "warn";
+  }
+  if (blockingHeavy.length === 0 && paperHeavy.length > 0) {
     const finding = findings.at(-1)!;
     finding.detail += ` The paper or README also mentions ${list(paperHeavy)}; if the claim uses it, the run won't fit on a CPU.`;
     if (finding.status === "ok") finding.status = "warn";
@@ -521,7 +546,7 @@ export function verdictOf(findings: readonly Finding[]): Verdict {
     warns.length >= 2 ||
     warns.some(
       (item) =>
-        ["gpu", "dataset", "runtime", "repository", "language", "dependencies"].includes(item.id) &&
+        ["paper", "gpu", "dataset", "runtime", "repository", "language", "dependencies"].includes(item.id) &&
         !/^No requirements file/u.test(item.detail),
     )
   ) {

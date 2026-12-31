@@ -6,11 +6,21 @@
  * the rule is exactly the fixed-tolerance rule.
  */
 
-/** Two-sided 95% Student t quantiles, t(0.975, df), for df = 1..4 (at most 5 runs). */
-export const T_975: Readonly<Record<number, number>> = Object.freeze({ 1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776 });
+/** Two-sided 95% Student t quantiles, t(0.975, df), for df = 1..9 (at most 10 runs). */
+export const T_975: Readonly<Record<number, number>> = Object.freeze({
+  1: 12.706,
+  2: 4.303,
+  3: 3.182,
+  4: 2.776,
+  5: 2.571,
+  6: 2.447,
+  7: 2.365,
+  8: 2.306,
+  9: 2.262,
+});
 
-/** Most runs one engineer makes: the first official run and up to four repeats. */
-export const MAX_RUNS = 5;
+/** Most runs one engineer makes: the first official run and up to nine repeats. */
+export const MAX_RUNS = 10;
 
 /** A spread wider than this many tolerances cannot confirm or refute a claim. */
 export const SPREAD_CAP_TOLERANCES = 5;
@@ -49,6 +59,24 @@ export function acceptanceBound(tolerance: number, spread: RunSpread): number {
 /** True when the runs spread so widely that no comparison can be trusted. */
 export function spreadTooWide(tolerance: number, spread: RunSpread): boolean {
   return spread.halfWidth > SPREAD_CAP_TOLERANCES * tolerance + 1e-9;
+}
+
+/**
+ * How many repeats to make: the configured number, or enough to match the runs
+ * the paper averages when each repeat can take its own seed, and never more
+ * than fit in the time budget. A configured 0 turns repeats off.
+ */
+export function repeatCount(input: {
+  configured: number;
+  paperRuns: number | null;
+  seeded: boolean;
+  firstRunMs: number;
+  budgetMs: number;
+}): { wanted: number; count: number } {
+  const configured = Math.min(4, Math.max(0, Math.floor(input.configured)));
+  const asPaper = configured > 0 && input.seeded && input.paperRuns ? Math.min(MAX_RUNS, input.paperRuns) - 1 : 0;
+  const wanted = Math.max(configured, asPaper);
+  return { wanted, count: Math.min(wanted, Math.floor(input.budgetMs / Math.max(1, input.firstRunMs))) };
 }
 
 /** Where the approved command takes its seed (the plan's `seed`). */

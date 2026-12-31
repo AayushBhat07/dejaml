@@ -31,7 +31,7 @@ export type WorkshopPort = {
   maxMinutes: number;
 };
 
-export const REPAIR_KINDS = ["dependency", "path", "outdated_api", "gpu_to_cpu", "data_location", "output"] as const;
+export const REPAIR_KINDS = ["dependency", "path", "outdated_api", "gpu_to_cpu", "data_location", "output", "seed_option"] as const;
 
 const RepoRelative = z
   .string()
@@ -39,12 +39,22 @@ const RepoRelative = z
   .max(300)
   .refine((value) => !value.startsWith("/") && !value.includes("\\") && !value.split("/").includes(".."), "a path relative to work/repo");
 
+const DataSourceSchema = z.object({
+  name: z.string().min(1).max(200).describe("The dataset."),
+  source: z.string().min(1).max(500).describe("The address it was downloaded from, or the library call and the site behind it."),
+  sameAsPaper: z.boolean().describe("Whether this is where the paper or the repository says to get it."),
+  shape: z.string().min(1).max(200).describe("Rows and columns, counted in the file you downloaded."),
+  paperShape: z.string().min(1).max(200).nullable().describe("Rows and columns the paper or repository states, or null when neither does."),
+  shapeMatches: z.boolean().nullable().describe("Whether the two agree; null when nothing is stated."),
+});
+
 export const RepairSchema = z.object({
   status: z.enum(["ready", "blocked"]),
   summary: z.string().min(1).max(2_000).describe("What stopped the paper from running and how you fixed it. No measured numbers."),
   blockedReason: z.string().max(1_000).nullable().describe("When blocked: what is missing and why no allowed repair can supply it."),
   entrypoint: RepoRelative.nullable().describe("The repository's own script or notebook that computes the claim."),
   datasetName: z.string().min(1).max(300),
+  dataSources: z.array(DataSourceSchema).max(20).default([]).describe("One entry for each dataset you downloaded."),
   changes: z
     .array(
       z.object({
@@ -64,7 +74,16 @@ export const RepairSchema = z.object({
     })
     .nullable()
     .describe("Only when the trial ran a wrapper from work/adapter: why it is needed and how it differs from the official code."),
-  seed: SeedSchema.nullable().default(null).describe("The seed option the official script already has, or null."),
+  seed: SeedSchema.nullable()
+    .default(null)
+    .describe("The seed option the official script has, or the one you added as a declared seed_option; otherwise null."),
+  runsInCommand: z
+    .number()
+    .int()
+    .min(1)
+    .max(1_000)
+    .default(1)
+    .describe("How many runs with different seeds or data draws one run of the authors' script averages; 1 for a single run."),
   risks: z.array(z.string().max(500)).max(10),
 });
 export type Repair = z.infer<typeof RepairSchema>;
@@ -115,6 +134,9 @@ export type WorkshopRecord = {
   trials: number;
   summary: string | null;
   changes: Repair["changes"];
+  /** Where each dataset came from and its counted size, as the agent declared them. */
+  dataSources: Repair["dataSources"];
+  runsInCommand: number;
   /** Files that differ from the pinned checkout, found by code. */
   files: Array<{ path: string; change: string; bytes: number; sha256: string | null }>;
   diff: string;
@@ -129,6 +151,8 @@ export type WorkshopRecord = {
   /** Every site the sandbox reached or was refused. */
   sites: WorkshopSite[];
   cleanupVerified: boolean;
+  /** The visit this one replaced: what was run then, and why it was not accepted. */
+  earlier?: { reason: string; measured: Array<number | null>; record: WorkshopRecord };
 };
 
 /** A repair larger than this cannot be reviewed, so it is refused. */
@@ -205,6 +229,8 @@ export function repairSchemaFor(live: LiveWorkshop): z.ZodType<Repair> {
     const undeclared = undeclaredChanges(trial.inspection, repair.changes);
     if (undeclared.length) issue(`declare these changed files in changes: ${undeclared.slice(0, 20).join(", ")}`);
     if (trial.adapter && !repair.adapter) issue("the trial ran a wrapper from work/adapter: describe it in adapter");
+    if (trial.inspection.data.fileCount > 0 && repair.dataSources.length === 0)
+      issue("name in dataSources where each downloaded dataset came from, with its rows and columns");
   }) as z.ZodType<Repair>;
 }
 
@@ -233,9 +259,14 @@ export const WORKSHOP_INSTRUCTIONS = [
   "The ordinary route could not run this paper's code (see `blockers`). You are in an online workshop: a throwaway Linux sandbox where you may install packages, download the paper's data and patch the code until the repository's own command measures the claim's metric on a CPU. Nothing you measure here counts; your repaired state is frozen and code runs it once more in a sealed offline lab.",
   "Layout, the same as in that lab: /workspace/case/repo is the original checkout (read-only), /workspace/case/work/repo is your writable copy, /workspace/case/data holds everything you download, /workspace/case/work/adapter may hold one small wrapper, and /workspace/case/artifacts takes a JSON metric. workshop_run runs a bash script from /workspace/case with the environment's `python` and `pip` active; only files under /workspace/case persist, and /tmp is empty in the lab, so never leave data in a home or cache folder.",
   "The network reaches only the hosts in `allowedHosts`, over HTTPS; other sites are refused and logged. Compilers and git are present. Install the repository itself, if it needs that, with `pip install -e work/repo`. Prefer the versions the repository names; when they do not exist for a supported Python, take the closest ones that work.",
-  "Allowed repairs: package versions, file paths, calls to renamed or removed library functions, GPU-only code that can run on a CPU, where data is read from, and saving the metric to artifacts/. Never change the method, the data, the split, the metric, the number of epochs or repeats, a seed, or any model setting; never use a subset or a smaller stand-in; never download a trained model or saved results when the claim is about training. If only such a change would make it run, finish blocked and say so. Keep every change as small as possible.",
+  "Data: use the source the paper or repository names. When a download fails, try it once more, then look for the same dataset on another allowed host (for example OpenML, UCI, Zenodo or the LIBSVM collection). Count the rows and columns of what you got and compare them with `paperSettings` and the repository. A dataset whose counts or value range differ from what the paper states is a different dataset: do not use it. Fill dataSources for each dataset.",
+  "Allowed repairs: package versions, file paths, calls to renamed or removed library functions, GPU-only code that can run on a CPU, where data is read from, and saving the metric to artifacts/. Never change the method, the data, the split, the metric, the number of epochs or repeats, a seed the paper or code fixes, or any model setting; never use a subset or a smaller stand-in; never download a trained model or saved results when the claim is about training. If only such a change would make it run, finish blocked and say so. Keep every change as small as possible.",
+  "Runs over several seeds: when `paperRuns` is given and the script runs one fixed seed with no option to change it, add a command-line flag for that seed whose default is the script's own seed, declare it with kind seed_option, pass the script's own seed in the trial's args and name the flag in seed. Code then repeats the command with other seeds and reports the mean and spread. Never choose, compare or report seeds yourself, and never loop over them in the script or a wrapper: the approved command stays one run of the authors' script. When the script already loops over the paper's seeds, leave it alone.",
+  "Time: a trial has `lab.commandTimeoutSeconds`. Before the first trial, read what the script computes. When its own options allow it, run only the claimed result (its dataset, model and row), not the whole grid or every table. Maths libraries already use `lab.cpus` threads; set a library's own n_jobs or thread count above that only when the paper fixes it.",
   "workshop_trial runs your command as the lab will: offline, on a copy of work/repo, with data read-only. Use it, not workshop_run, for the full command, so that no output or cached result is left behind in work/repo. It must exit 0 and its metricParser must read the number. A wrapper in work/adapter may only call the official code and save what it computes.",
   "Finish ready after a trial that worked with no change since, and declare every changed file. The command, Python version and metric parser are taken from that trial.",
+  "When `previousAttempt` is given, your sandbox holds the state it names (checkout, data, environment and wrapper): its offline run was not accepted for the reason in `previousAttempt.reason`. Change only what that reason asks for, run workshop_trial again, and declare every changed file, the earlier ones too. If no allowed repair can answer the reason, finish blocked.",
+  "A setting shown as [withheld] is hidden on purpose: never guess it. Use the value the repository gives that setting; when it gives none and the run needs it, finish blocked and name the setting.",
   "The study is blinded: you are not told the value the paper reports and must not look for it. Do not write any measured or expected number in your result.",
 ].join("\n");
 
@@ -245,7 +276,7 @@ export const WORKSHOP_ENGINEER =
 
 /** Added to the Reviewer's instructions when the lab ran a repaired checkout. */
 export const WORKSHOP_REVIEW =
-  "This run used a checkout repaired in an online workshop. The claim_contract entry's `workshop` block lists every declared change, every file that differs from the pinned commit, the downloaded data and the sites reached; the full diff is in the adapter_record entries, and so is every script the workshop ran (keys `workshop-scripts-1` and up). Read those scripts to check how the data was fetched, converted, ordered and split. repo_read shows the repaired code. Judge each change yourself, whatever its description says: library versions, paths, renamed library calls, GPU to CPU, data location and saving the metric are acceptable and make the run at most `partially_equivalent`. Any change to the method, data, split, metric, epochs, repeats, seed or model settings, a downloaded trained model or saved result where the claim is about training, or data that is not the paper's dataset makes it `not_equivalent`.";
+  "This run used a checkout repaired in an online workshop. The claim_contract entry's `workshop` block lists every declared change, every file that differs from the pinned commit, the downloaded data and the sites reached; the full diff is in the adapter_record entries, and so is every script the workshop ran (keys `workshop-scripts-1` and up). Read those scripts to check how the data was fetched, converted, ordered and split, and check each `dataSources` entry against them and the files. Repeats with other seeds are made by code and listed in repeatRuns. repo_read shows the repaired code. Judge each change yourself, whatever its description says: library versions, paths, renamed library calls, GPU to CPU, data location, saving the metric and an added seed flag that keeps the script's own seed as its default (`seed_option`) are acceptable and make the run at most `partially_equivalent`. Any change to the method, data, split, metric, epochs, repeats, the seed's default or model settings, a downloaded trained model or saved result where the claim is about training, or data that is not the paper's dataset makes it `not_equivalent`.";
 
 /** A trial's script as an argument from work/repo, or why it is refused. */
 function trialScript(script: string): { argument: string; adapter: string | null } {

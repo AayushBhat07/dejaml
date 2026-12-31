@@ -9,12 +9,22 @@ import {
   acquireGithubRepository,
   canonicalizeGithubRepositoryUrl,
   cleanupAcquiredRepository,
+  confirmRepositories,
   discoverGithubRepositories,
   RepositoryIntakeError,
   type RepositoryReceipt,
 } from "@dejaml/repository-intake";
 
-import { assessSignals, type Finding, type RepoSnapshot, type RunnabilitySignals, summaryOf, type Verdict, verdictOf } from "./signals.js";
+import {
+  assessSignals,
+  type Finding,
+  reportsNumbers,
+  type RepoSnapshot,
+  type RunnabilitySignals,
+  summaryOf,
+  type Verdict,
+  verdictOf,
+} from "./signals.js";
 
 export type RunnabilityReport = {
   schemaVersion: 1;
@@ -44,6 +54,7 @@ export type RunnabilityDependencies = {
   datasetAllowedHosts: readonly string[];
   labTimeoutSeconds: number;
   acquire?: typeof acquireGithubRepository;
+  fetch?: typeof fetch;
   now?: () => Date;
 };
 
@@ -117,7 +128,9 @@ export function rankCandidates(paper: PaperDocument, candidates: RepositoryCandi
   const own = (candidate: RepositoryCandidate): boolean =>
     candidate.occurrences.some(({ pageNumber }) => {
       const text = paper.pages.find((page) => page.pageNumber === pageNumber)?.text.replace(/\s+/gu, " ") ?? "";
-      const at = text.toLowerCase().indexOf(`github.com/${candidate.owner}/${candidate.name}`.toLowerCase());
+      // The text may break the link at a space, or show another one (`pageLinks` found it behind the words).
+      const parts = ["github.com/", `${candidate.owner}/`, ...candidate.name.split(/(?<=-)/u)].map((part) => part.replaceAll(".", "\\."));
+      const at = text.search(new RegExp(parts.join("\\s?"), "iu"));
       return at >= 0 && (OWN_CODE.test(text.slice(Math.max(0, at - 160), at)) || ownFootnote(text.slice(0, at)));
     });
   return [...candidates].sort((a, b) => Number(own(b)) - Number(own(a)) || b.occurrences.length - a.occurrences.length);
@@ -147,7 +160,16 @@ export async function checkRunnability(input: RunnabilityInput, dependencies: Ru
     return finish(findings, { paper: null, repository: null, signals: null }, now);
   }
   const paperInfo = { sha256: createHash("sha256").update(input.data).digest("hex"), pages: paper.pageCount };
-  findings.push({ id: "paper", label: "Paper", status: "ok", detail: `Readable text on ${paper.pageCount} page(s).`, evidence: [] });
+  const numbers = reportsNumbers(paper.pages);
+  findings.push({
+    id: "paper",
+    label: "Paper",
+    status: numbers ? "ok" : "warn",
+    detail: numbers
+      ? `Readable text on ${paper.pageCount} page(s).`
+      : "No table or sentence gives a result as a number. If the results are only in charts, there is nothing to compare a rerun with.",
+    evidence: [],
+  });
 
   let repositoryUrl: string | null = null;
   let source: "paper" | "form" = "paper";
@@ -166,7 +188,13 @@ export async function checkRunnability(input: RunnabilityInput, dependencies: Ru
       return finish(findings, { paper: paperInfo, repository: null, signals: null }, now);
     }
   } else {
-    const candidates = rankCandidates(paper, discoverGithubRepositories(paper));
+    const candidates = rankCandidates(
+      paper,
+      await confirmRepositories(discoverGithubRepositories(paper), {
+        ...(dependencies.fetch ? { fetch: dependencies.fetch } : {}),
+        ...(input.signal ? { signal: input.signal } : {}),
+      }),
+    );
     if (candidates.length === 0) {
       findings.push({
         id: "repository",
@@ -195,7 +223,6 @@ export async function checkRunnability(input: RunnabilityInput, dependencies: Ru
     receipt = await acquire({
       repositoryUrl,
       destinationRoot: dependencies.workRoot,
-      timeoutMs: 60_000,
       ...(input.signal ? { signal: input.signal } : {}),
     });
   } catch (error) {

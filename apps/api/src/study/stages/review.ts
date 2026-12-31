@@ -4,6 +4,7 @@ import { launch } from "../agents.js";
 import { buildObservation, ensurePhase, isSealed, withhold } from "../blinding-session.js";
 import { executionContract, lockObservation } from "../blinding.js";
 import { canonicalJson } from "../contract.js";
+import { runsLeftToCode, SEVERAL_RUNS } from "../paper-code.js";
 import { canReplan, checkpoint, replan } from "../replan.js";
 import { ReviewSchema, withVerdict } from "../roles.js";
 import { runStage } from "../stage-runner.js";
@@ -60,6 +61,7 @@ export async function review(study: Study, { round, measured }: Measured): Promi
                 })
               : null,
             repository: study.repoOut?.repository ?? null,
+            ...(runsLeftToCode(study) ? { paperRuns: runsLeftToCode(study), severalRuns: SEVERAL_RUNS } : {}),
             dependencyManifest: study.prepOut?.dependencies
               ? {
                   manifestSha256: study.prepOut.dependencies.manifestSha256,

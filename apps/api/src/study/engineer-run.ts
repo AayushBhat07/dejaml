@@ -6,8 +6,9 @@ import { executionContract } from "./blinding.js";
 import { isOpenLab } from "./condition.js";
 import { type CommandRecord, type EngineerLab, LAB_LAYOUT, type LabImage } from "./context.js";
 import { copyInLab, createStudyLab, finishLab, measureOfficial, resetWorkspace, setUpLab, snapshotArtifacts } from "./engineer-lab.js";
-import { seededCommand } from "./interval.js";
+import { repeatCount, seededCommand } from "./interval.js";
 import { orchestratorActor, runInLab } from "./lab-tools.js";
+import { runsLeftToCode } from "./paper-code.js";
 import { fetchPrepared } from "./prepared-files.js";
 import { type Plan, type Submission, SubmissionSchema } from "./roles.js";
 import { errorText, generation } from "./stage-runner.js";
@@ -61,19 +62,26 @@ export async function runEngineer(
     // Locked lab: code alone repeats the approved command after a measured run, to measure its run-to-run spread (#12).
     const first = lab.official;
     if (!isOpenLab(condition.labMode) && first && first.exitCode === 0 && !first.timedOut && !study.signal.aborted) {
-      const planned = Math.min(4, Math.max(0, Math.floor(config.repeatRuns ?? 0)));
-      const budgetMs = (config.repeatMaxShare ?? 0.5) * config.resources.timeoutSeconds * 1000;
-      if (planned > 0 && first.durationMs * planned > budgetMs) {
-        repeatsSkipped = `the first run took ${Math.round(first.durationMs / 1000)} s, so ${planned} repeats would use more than ${Math.round((config.repeatMaxShare ?? 0.5) * 100)}% of the lab time limit`;
-        event("repeat_runs_skipped", "warning", `Repeat runs skipped for ${label}: ${repeatsSkipped}`, {
+      const share = config.repeatMaxShare ?? 0.5;
+      const { wanted, count } = repeatCount({
+        configured: config.repeatRuns ?? 0,
+        paperRuns: runsLeftToCode(study),
+        seeded: Boolean(study.planOut?.plan?.seed),
+        firstRunMs: first.durationMs,
+        budgetMs: share * config.resources.timeoutSeconds * 1000,
+      });
+      if (count < wanted) {
+        repeatsSkipped = `the first run took ${Math.round(first.durationMs / 1000)} s, so only ${count} of ${wanted} repeats fit in ${Math.round(share * 100)}% of the lab time limit`;
+        event("repeat_runs_skipped", "warning", `${count ? "Fewer repeat runs" : "Repeat runs skipped"} for ${label}: ${repeatsSkipped}`, {
           engineer: label,
           reason: repeatsSkipped,
         });
-      } else if (planned > 0) {
+      }
+      if (count > 0) {
         const measuredFirst = await measureOfficial(first, contract, await snapshotArtifacts(study, lab, first));
         if (measuredFirst.value !== null) {
           beforeRepeats = measuredFirst;
-          repeats = await runRepeats(study, lab, label, first, contract, planned);
+          repeats = await runRepeats(study, lab, label, first, contract, count);
           // The engineer's run stays the official one; its outputs were put back after the repeats.
           lab.official = first;
         }

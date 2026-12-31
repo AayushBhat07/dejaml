@@ -52,7 +52,7 @@ export type EngineerOutcome = {
   dependencyRequest: { requirements: string[]; reason: string } | null;
   /** Repeats of the approved command (#12); absent when none were run. */
   repeats?: RepeatRun[];
-  /** Why repeats were skipped (time budget), when they were. */
+  /** Why some or all repeats were left out (time budget), when they were. */
   repeatsSkipped?: string;
 };
 
@@ -60,6 +60,12 @@ export type EngineerOutcome = {
 export function runValues(outcome: EngineerOutcome): number[] {
   if (outcome.value === null) return [];
   return [outcome.value, ...(outcome.repeats ?? []).flatMap((repeat) => (repeat.value === null ? [] : [repeat.value]))];
+}
+
+/** How many different runs stand behind a result: identical unseeded repeats show only that the command is deterministic. */
+export function distinctRuns(outcome: EngineerOutcome, seeded: boolean): number {
+  const values = runValues(outcome);
+  return seeded || new Set(values).size > 1 ? values.length : Math.min(1, values.length);
 }
 
 export type StatusDecision = {

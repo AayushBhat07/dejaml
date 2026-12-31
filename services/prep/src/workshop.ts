@@ -132,6 +132,14 @@ export type WorkshopSession = {
   close(): Promise<PrepCleanupReceipt>;
 };
 
+export type WorkshopResume = {
+  repositoryDir: string;
+  dataDir: string;
+  environmentDir: string;
+  python: PythonVersion;
+  adapter: { name: string; content: string } | null;
+};
+
 export type WorkshopOptions = {
   policy: WorkshopPolicy;
   workRoot: string;
@@ -197,6 +205,8 @@ export class Workshop {
     platform: ContainerPlatform;
     /** The execution projection of the pinned checkout: mounted read-only, copied to `work/repo`. */
     repositoryDir: string;
+    /** Continues from what an earlier workshop froze: its checkout, data and environment move back in. */
+    resume?: WorkshopResume | null;
     signal: AbortSignal;
   }): Promise<WorkshopSession> {
     const { policy, workRoot } = this.#options;
@@ -334,7 +344,10 @@ export class Workshop {
     };
 
     const ca = policy.caBundlePath ? [mountArgument(policy.caBundlePath, CA_TARGET, true)] : [];
+    const threads = String(Math.max(1, Math.floor(policy.cpus)));
     const baseEnv = [
+      // One maths thread per CPU the sandbox gets, as in the lab; the libraries would otherwise count the host's.
+      ...["OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"].map((name) => `${name}=${threads}`),
       "HOME=/tmp",
       "TMPDIR=/tmp",
       "PYTHONDONTWRITEBYTECODE=1",
@@ -408,19 +421,34 @@ export class Workshop {
       }
       topology.image = await this.#image("3.11", input.platform, signals.signal);
       await startEgress(runtime, topology, signals, { identity, proxyScriptPath: PROXY_SCRIPT, budgetBytes: policy.maxTrafficBytes });
-      current = topology.image;
+      if (input.resume) {
+        const { resume } = input;
+        await rename(resume.repositoryDir, join(caseDir, "work", "repo"));
+        await rename(resume.dataDir, join(caseDir, "data"));
+        await rename(resume.environmentDir, join(caseDir, "work", ".venv"));
+        current = await this.#image(resume.python, input.platform, signals.signal);
+      } else current = topology.image;
+      const adapter = input.resume?.adapter ?? null;
       const copied = await contain({
         name: "checkout",
         online: false,
         mounts: caseMounts(),
         keepTmp: true,
         entrypoint: "bash",
-        command: ["-c", "cp -r --preserve=mode,links repo work/repo && chmod -R u+w work/repo"],
+        ...(adapter ? { env: [`ADAPTER=${adapter.content}`] } : {}),
+        command: input.resume
+          ? [
+              "-c",
+              'chmod -R u+w work/repo data work/.venv; if [ -n "$1" ]; then mkdir -p work/adapter && printf %s "$ADAPTER" > "work/adapter/$1"; fi',
+              "resume",
+              adapter?.name ?? "",
+            ]
+          : ["-c", "cp -r --preserve=mode,links repo work/repo && chmod -R u+w work/repo"],
         timeoutSeconds: 300,
         maxOutputBytes: 64 * 1024,
       });
       if (copied.exitCode !== 0) throw new PrepError("runtime_error", "the checkout could not be copied", { detail: copied.stderrTail });
-      current = null;
+      if (!input.resume) current = null;
     } catch (error) {
       const cleanup = await close();
       if (error instanceof PrepError) error.cleanup = cleanup;

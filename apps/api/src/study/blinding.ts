@@ -140,8 +140,8 @@ type Unit = SealedTarget["metric"]["unit"];
  * shorter forms such as `1.000` or `0.5` occur in ordinary text too often to
  * mean anything, so finding one proves nothing and refusing on it would block
  * honest work. `redact` also keeps every form written with a decimal point
- * (`1.0`, `1.000`, `100.0`), for withholding text where removing an innocent
- * number costs nothing.
+ * (`1.0`, `1.000`, `100.0`), for withholding text; `withholdValue` leaves the
+ * short roundings among them where they are plainly a setting.
  */
 export function valueForms(value: number, unit: Unit | null = null, mode: "detect" | "redact" = "detect"): string[] {
   const forms = new Set<string>();
@@ -174,20 +174,79 @@ export function findValue(value: number, unit: Unit | null, text: string): strin
   return null;
 }
 
-/** Replaces every form of `value` in `text` (including the short decimal forms) with a neutral marker. */
-export function withholdValue(value: number, unit: Unit | null, text: string): string {
+/** Names of results. A number after one of these is never a setting. */
+const RESULT_NAME =
+  /^(?:acc|accuracy|accuracies|score|scores|f1|f|auc|auroc|auprc|roc|ap|map|error|err|precision|recall|result|results|r2|r²|r\^2|rmse|mse|mae|mape|nll|crps|brier|loss|mcc|kappa|ndcg|iou|dice|sensitivity|specificity|correlation|likelihood|performance|metric|value|mean|median|average|avg|std|total|overall|best|final|reported|published|paper|ours|expected|target|measured|observed|obtained|p)$/iu;
+/** Names that are settings wherever they stand, even in a sentence about a result. */
+const SETTING_NAME =
+  /^(?:alpha|beta|gamma|delta|lambda|eta|theta|mu|nu|rho|sigma|tau|epsilon|eps|[αβγδλημνρστε]|rate|lr|momentum|dropout|decay|threshold|cutoff|ratio|fraction|quantile|level|subsample|colsample|bytree|temperature|penalty|regularization|regularisation|coefficient|weight|size|split|seed|step|steps|width|bandwidth|scale|discount|damping|shrinkage|version|c)$/iu;
+const LISTED = String.raw`(?:[-+]?\d*\.?\d+(?:e[-+]?\d+)?|\[withheld\])`;
+/** `name = `, `name of `, `--name `, or any of these followed by the start of a list, right before a number. */
+const NAMED = new RegExp(
+  String.raw`(--?)?([\p{L}][\p{L}\p{N}_.²^@-]*)["'\x60)]*\s*(==|[=:≤≥<>~∈]=?|\s(?:is|are|of|in|to|at|was|set to|equal to|from)\s|\s)\s*[[({"'\x60]*(?:${LISTED}\s*(?:,\s*(?:and\s|or\s)?|and\s|or\s|to\s|[-–])\s*)*$`,
+  "iu",
+);
+const RESULT_WORD =
+  /\b(?:accurac\w*|scores?|f1|auc|auroc|errors?|precision|recall|results?|rmse|mse|mae|nll|loss|reports?|reported|achiev\w*|obtain\w*|reach\w*|attain\w*)\b|R(?:²|\^?2)/iu;
+
+/**
+ * Whether the number that follows `before` is plainly a named setting
+ * (`beta=0.9`, `--dropout 0.9`, `learning rates 0.1 and 0.9`), not a result.
+ * A name nobody can place counts as a setting only as an option or an assigned
+ * identifier, and only when its sentence so far does not speak of a result.
+ */
+export function namesSetting(before: string): boolean {
+  const match = NAMED.exec(before.slice(-200));
+  if (!match) return false;
+  const [, flag, name = "", relation = ""] = match;
+  const parts = name
+    .replace(/([a-z])([A-Z])/gu, "$1 $2")
+    .split(/[\s_.@-]+/u)
+    .filter(Boolean);
+  const last = (parts.at(-1) ?? "").replace(/(?<=\p{L}{3})s$/iu, "");
+  const setting = SETTING_NAME.test(last) || SETTING_NAME.test(parts.at(-1) ?? "");
+  if (parts.some((part) => RESULT_NAME.test(part) && !SETTING_NAME.test(part))) return false;
+  if (setting) return true;
+  // `BOSS = 0.9` may be a method and its score; an identifier such as `max_samples` or `n` is not.
+  if (!flag && !(/[=≤≥<>∈]/u.test(relation) && (relation === "==" || name.includes("_") || name.length <= 2))) return false;
+  const sentence =
+    before
+      .slice(-200, before.length - match[0].length)
+      .split(/[.;\n]\s/u)
+      .at(-1) ?? "";
+  return !RESULT_WORD.test(sentence);
+}
+
+/**
+ * Replaces every form of `value` in `text` with a neutral marker. The value
+ * itself and its close roundings go everywhere. A short rounding (0.9 for
+ * 0.884) stays where it is plainly a named setting: hiding `beta=0.9` would
+ * make an agent guess the experiment. `before` is what stands in front of
+ * `text` when it is one entry of a larger value.
+ */
+export function withholdValue(value: number, unit: Unit | null, text: string, before = ""): string {
   let out = text;
+  const digits = (form: string): number => form.replace(/[^0-9]/gu, "").replace(/^0+|0+$/gu, "").length;
+  const same = (form: string): boolean => [value, value * 100, value / 100].some((item) => Math.abs(Number(form) - item) < 1e-9);
   for (const form of valueForms(value, unit, "redact").sort((a, b) => b.length - a.length)) {
-    out = out.replace(new RegExp(formPattern(form).source, "gu"), "[withheld]");
+    const short = digits(form) < 3 && !same(form);
+    out = out.replace(new RegExp(formPattern(form).source, "gu"), (found: string, offset: number) =>
+      short && namesSetting(before + out.slice(0, offset)) ? found : "[withheld]",
+    );
   }
   return out;
 }
 
 /** Applies `withholdValue` to every string inside a JSON value, and nulls numbers equal to it. */
 export function withholdInJson<T>(value: number, unit: Unit | null, json: T): T {
-  const walk = (item: unknown): unknown => {
-    if (typeof item === "string") return withholdValue(value, unit, item);
-    if (Array.isArray(item)) return item.map(walk);
+  const walk = (item: unknown, before = ""): unknown => {
+    if (typeof item === "string") return withholdValue(value, unit, item, before);
+    // An option and its value are two entries of a command: `--beta`, `0.9`.
+    if (Array.isArray(item))
+      return item.map((entry, index) => {
+        const previous: unknown = item[index - 1];
+        return walk(entry, typeof previous === "string" && /^--?[A-Za-z][\w-]*$/u.test(previous) ? `${previous} ` : "");
+      });
     if (item && typeof item === "object") return Object.fromEntries(Object.entries(item).map(([key, entry]) => [key, walk(entry)]));
     if (typeof item === "number" && item === value) return null;
     return item;

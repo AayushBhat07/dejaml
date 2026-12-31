@@ -77,6 +77,7 @@ class SentinelProvider implements ChatProvider {
   plans = 0;
   /** The first blind review rejects the run and the Supervisor asks for one re-plan. */
   rejectFirstReview = false;
+  rejectEveryReview = false;
   /** The Paper Analyst first submits a shortened excerpt ("..."), as Kimi did, and must fix it. */
   shortenExcerptFirst = false;
   /** The Paper Analyst lists settings; the Planner answers one with real code and one with code that is not there. */
@@ -158,6 +159,16 @@ class SentinelProvider implements ChatProvider {
       blockedReason: blocked ? "the dataset needs a signed licence" : null,
       entrypoint: "train.py",
       datasetName: "GunPoint",
+      dataSources: [
+        {
+          name: "GunPoint",
+          source: "https://timeseriesclassification.com",
+          sameAsPaper: false,
+          shape: "200 rows, 150 columns",
+          paperShape: null,
+          shapeMatches: null,
+        },
+      ],
       changes: declared ? [{ path: "train.py", kind: "data_location", what: "reads the local copy", why: "no network in the lab" }] : [],
       adapter: null,
       risks: [],
@@ -195,6 +206,7 @@ class SentinelProvider implements ChatProvider {
             missingFields: [],
             ...(this.compareSettings
               ? {
+                  runsAveraged: 10,
                   settings: [
                     { kind: "model_selection", statement: "the test set is GunPoint", page: 1, excerpt: `${SENTINEL} on the GunPoint` },
                     { kind: "metric", statement: "test accuracy", page: 1, excerpt: "on the GunPoint test set" },
@@ -320,7 +332,7 @@ class SentinelProvider implements ChatProvider {
         if (turn === 1) return [{ name: "board_read", input: {} }];
         if (turn === 2) return [{ name: "repo_read", input: { path: "notebooks/eval.ipynb" } }];
         if (turn === 3) return [{ name: "artifact_read", input: { engineerAgentId: key, path: "artifacts/result.json" } }];
-        if (this.rejectFirstReview && this.#reviews++ === 0)
+        if (this.rejectEveryReview || (this.rejectFirstReview && this.#reviews++ === 0))
           return finish({
             equivalence: "not_equivalent",
             rewrittenCode: [],
@@ -347,6 +359,8 @@ class SentinelProvider implements ChatProvider {
       case "Supervisor":
         if (inputs.resultKind === "verdict")
           return finish(this.supervisorVerdict ?? { proposedStatus: inputs.computedStatus, rationale: "the evidence supports it" });
+        if (this.rejectEveryReview && inputs.checkpoint === "after_review")
+          return finish({ action: "replan", reason: "reviewer_rejected_replan", guidance: "run the approved code unchanged" });
         if (this.rejectFirstReview && this.#reviews === 1 && !this.#replanned) {
           this.#replanned = true;
           return finish({ action: "replan", reason: "reviewer_rejected_replan", guidance: "run the approved code unchanged" });
@@ -454,13 +468,15 @@ async function sentinelTarget(): Promise<ClaimTarget> {
 const HASH = (digit: string): string => digit.repeat(64);
 
 /** A workshop without Docker: it records what the agent asked for and leaves one changed file, one data file and one package. */
-function fakeWorkshop(calls: string[], problems: string[] = []): WorkshopPort {
+function fakeWorkshop(calls: string[], problems: string[] = [], opened: unknown[] = []): WorkshopPort {
   return {
     allowedHosts: ["pypi.org"],
     images: fixedLabImagePort({ name: "dejaml/python-workshop:0.1.0", expectedImageId: STAND_IN_IMAGE_ID }),
     maxInputTokens: 1_000_000,
     maxMinutes: 5,
-    open: async () => {
+    open: async ({ resume }) => {
+      opened.push(resume ?? null);
+      if (resume) for (const dir of [resume.repositoryDir, resume.dataDir, resume.environmentDir]) await rm(dir, { recursive: true });
       let python: "3.11" | null = null;
       const run = { exitCode: 0, timedOut: false, durationMs: 5, stdoutTail: "", stderrTail: "" };
       return {
@@ -524,6 +540,8 @@ async function study(
     openLabEdits?: ScriptedRuntime["openLabEdits"];
     planRevision?: boolean;
     rejectFirstReview?: boolean;
+    /** Every Reviewer rejects, and the Supervisor always asks for a new plan. */
+    rejectEveryReview?: boolean;
     shortenExcerptFirst?: boolean;
     compareSettings?: boolean;
     supervisorVerdict?: { proposedStatus: string; rationale: string };
@@ -547,6 +565,7 @@ async function study(
   const labs = new LabManager({ runtime, labRoot: join(work, "labs"), events: (event) => store.appendEvent(event) });
   const provider = new SentinelProvider(mode);
   if (options.rejectFirstReview) provider.rejectFirstReview = true;
+  if (options.rejectEveryReview) provider.rejectEveryReview = true;
   if (options.shortenExcerptFirst) provider.shortenExcerptFirst = true;
   if (options.compareSettings) provider.compareSettings = true;
   if (options.supervisorVerdict) provider.supervisorVerdict = options.supervisorVerdict;
@@ -581,7 +600,7 @@ async function study(
         datasetPolicy: { allowedHosts: [], maxRedirects: 3, maxBytes: 1024, timeoutMs: 1000 } as never,
         maxStudyMs: 60_000,
         commandTimeoutSeconds: 60,
-        maxReplans: options.planRevision || options.rejectFirstReview ? 1 : 0,
+        maxReplans: options.planRevision || options.rejectFirstReview || options.rejectEveryReview ? 1 : 0,
         ...(options.planRevision ? { planRevision: true } : {}),
         ...(options.repeatRuns !== undefined ? { repeatRuns: options.repeatRuns } : {}),
         trustedConstraints: [],
@@ -654,6 +673,27 @@ describe("online workshop: an open paper the ordinary route cannot run", () => {
     expect(reviewer.system).toMatch(/repaired in an online workshop/u);
   });
 
+  it("gives the repair agent the paper's settings and the runs it averages, without the value", async () => {
+    const { store, provider, runId, result } = await study("workshop", {
+      target: false,
+      compareSettings: true,
+      workshop: fakeWorkshop([]),
+    });
+    const repairer = store.ledger
+      .listAgents(runId)
+      .find((agent) => (agent.task as { inputs?: { resultKind?: string } }).inputs?.resultKind === "workshop")!;
+    expect((repairer.task as { inputs: Record<string, unknown> }).inputs).toMatchObject({
+      paperRuns: 10,
+      paperSettings: [
+        { id: "s1", kind: "model_selection", statement: "the test set is GunPoint" },
+        { id: "s2", kind: "metric" },
+      ],
+    });
+    expect(result.report.workshop?.dataSources).toEqual([expect.objectContaining({ name: "GunPoint", sameAsPaper: false })]);
+    for (const { role, request } of provider.requests.filter((item) => item.role !== "Paper Analyst" && item.role !== "Supervisor"))
+      expect(leaks(request), role).toEqual([]);
+  });
+
   it("makes the agent declare every changed file", async () => {
     const { store, runId, result } = await study("workshop_undeclared", { target: false, workshop: fakeWorkshop([]) });
     const repairer = store.ledger
@@ -679,6 +719,54 @@ describe("online workshop: an open paper the ordinary route cannot run", () => {
     expect(calls.filter((call) => call === "close")).toHaveLength(1);
     expect(result.report.result.status).toBe("inconclusive");
     expect(result.report.result.reasons.join(" ")).toMatch(/signed licence/u);
+  });
+
+  it("goes back once when the Reviewer rejects the first run, continuing from what was frozen", async () => {
+    const calls: string[] = [];
+    const opened: unknown[] = [];
+    let round = 0;
+    const { store, provider, runId, result } = await study("workshop", {
+      target: false,
+      resultForCheckout: () => [20, 31][round++]!,
+      rejectFirstReview: true,
+      workshop: fakeWorkshop(calls, [], opened),
+    });
+    const { report } = result;
+    expect(calls.filter((call) => call === "freeze")).toHaveLength(2);
+    expect(opened).toEqual([null, expect.objectContaining({ python: "3.11", adapter: null })]);
+    expect(report.result).toMatchObject({ status: "partially_reproduced", observedValue: 0.31 });
+    expect(report.workshop?.earlier).toMatchObject({
+      reason: "run the approved code unchanged",
+      measured: [0.2],
+      record: { outcome: "frozen" },
+    });
+    // The scripts that fetched the data the first time still reach the Reviewer.
+    expect(report.workshop?.scripts).toHaveLength(2);
+    const second = store.ledger
+      .listAgents(runId)
+      .filter((agent) => (agent.task as { inputs?: { resultKind?: string } }).inputs?.resultKind === "workshop")
+      .at(-1)!;
+    expect((second.task as { inputs: Record<string, unknown> }).inputs.previousAttempt).toMatchObject({
+      reason: "run the approved code unchanged",
+      changes: [{ path: "train.py" }],
+    });
+    for (const { role, request } of provider.requests.filter((item) => item.role !== "Paper Analyst" && item.role !== "Supervisor"))
+      expect(leaks(request), role).toEqual([]);
+  });
+
+  it("stops after a second rejection, with both attempts in the report", async () => {
+    const calls: string[] = [];
+    let round = 0;
+    const { result } = await study("workshop", {
+      target: false,
+      resultForCheckout: () => [20, 21][round++]!,
+      rejectEveryReview: true,
+      workshop: fakeWorkshop(calls),
+    });
+    expect(calls.filter((call) => call === "freeze")).toHaveLength(2);
+    expect(result.report.workshop?.earlier?.measured).toEqual([0.2]);
+    expect(result.report.engineers.map((item) => item.value)).toEqual([0.21]);
+    expect(result.report.result.status).not.toMatch(/reproduced$/u);
   });
 
   it("stays closed for reviewed targets and for papers that run without it", async () => {
@@ -952,6 +1040,13 @@ describe("blinded study: the sentinel value never reaches a blind agent, the bro
     expect(report.result.status).toBe("partially_reproduced");
     expect(report.result.reasons.join(" ")).toContain('the paper says "the test set is GunPoint", but the code differs (train.py:1)');
     expect(report.result.toleranceNote).toMatch(/gives no tolerance/u);
+    // The paper averages 10 runs and the script makes one: said next to the result, and never a reason to reject it.
+    expect(report.result.reasons.join(" ")).toContain("the paper's number averages 10 runs, and this result is one run");
+    const reviewer = store.ledger.listAgents(runId).find((agent) => agent.role === "independent_reviewer")!;
+    expect((reviewer.task as { inputs: Record<string, unknown> }).inputs).toMatchObject({
+      paperRuns: 10,
+      severalRuns: expect.stringContaining("is not a reason for `not_equivalent`"),
+    });
     const events = store.listEvents(runId).map((event) => event.type);
     expect(events.indexOf("settings_compared")).toBeLessThan(events.indexOf("official_run"));
     for (const { role, request } of provider.requests) if (role === "Reproduction Planner") expect(leaks(request)).toEqual([]);

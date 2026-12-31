@@ -9,14 +9,13 @@ import type { Study } from "./state.js";
 
 export function canReplan(study: Study, reason: StageRetryReason): boolean {
   const { runId, stages, config } = study;
-  // A repaired paper has one try: its plan came from the workshop, not the Planner.
-  if (inWorkshop(study)) return false;
-  const used = new Set(
-    stages
-      .transitions(runId)
-      .filter((item) => item.stage === "reconciling" && item.to === "invalidated")
-      .map((item) => item.reason as StageRetryReason),
-  );
+  const reasons = stages
+    .transitions(runId)
+    .filter((item) => item.stage === "reconciling" && item.to === "invalidated")
+    .map((item) => item.reason as StageRetryReason);
+  // A repaired paper may go back to the workshop once, whatever the reason: each visit is long.
+  if (inWorkshop(study)) return config.maxReplans > 0 && reasons.at(-1) === "workshop_repair";
+  const used = new Set(reasons);
   return !used.has(reason) && used.size < config.maxReplans;
 }
 

@@ -280,6 +280,16 @@ describe("Live Run Dashboard", () => {
         reasons: [],
         summary: "Replaced removed library calls.",
         changes: [{ path: "utils.py", kind: "outdated_api", what: "np.float to float", why: "removed in NumPy 1.24" }],
+        dataSources: [
+          {
+            name: "Housing",
+            source: "https://www.openml.org/d/537",
+            sameAsPaper: false,
+            shape: "20640 rows, 9 columns",
+            paperShape: "20640 rows",
+            shapeMatches: true,
+          },
+        ],
         diff: "-np.float\n+float\n",
         scripts: [{ purpose: "Convert the data", exitCode: 0, script: "python convert.py" }],
         modelFiles: [],
@@ -296,6 +306,9 @@ describe("Live Run Dashboard", () => {
     const block = screen.getByTestId("workshop");
     expect(block.textContent).toContain("31 packages, 1 data file (2.0 MB)");
     expect(screen.getByTestId("workshop-changes").textContent).toContain("utils.py · Outdated library call: np.float to float");
+    expect(screen.getByTestId("workshop-data-sources").textContent).toBe(
+      "Data: Housing from https://www.openml.org/d/537, not the source the paper names. It has 20640 rows, 9 columns; the paper says 20640 rows.",
+    );
     expect(block.textContent).toContain("github.com refused");
     expect(screen.getByTestId("workshop-scripts").textContent).toContain("# 1. Convert the data (exit 0)\npython convert.py");
   });

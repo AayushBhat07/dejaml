@@ -20,7 +20,12 @@ import type { ChatProvider, RunTape } from "@dejaml/agent-runtime";
 import { type ContainerPlatform, containerPlatformFor, hostArchitecture, type ResourceBudgetSchema } from "@dejaml/contracts";
 import { type ArtifactContent, type AttemptOutcome, type CleanupReceipt, type LabManager, labSpecFromPlan } from "@dejaml/lab-manager";
 import { ingestPdf, PaperIntakeError } from "@dejaml/paper-intake";
-import { acquireGithubRepository, cleanupAcquiredRepository, discoverGithubRepositories } from "@dejaml/repository-intake";
+import {
+  acquireGithubRepository,
+  cleanupAcquiredRepository,
+  confirmRepositories,
+  discoverGithubRepositories,
+} from "@dejaml/repository-intake";
 import { runAudit, runLabAgent, runLeadResearch, runParallelAnalysis, type StructuredModelClient } from "@dejaml/research-runtime";
 import { verifyResult } from "@dejaml/result-verifier";
 import type { z } from "zod";
@@ -255,7 +260,7 @@ export async function runStudy(
 
     // 2. Repository discovery: only a reviewed case may proceed.
     store.transitionRun(runId, "discovering_repository");
-    const discovered = discoverGithubRepositories(paper);
+    const discovered = await confirmRepositories(discoverGithubRepositories(paper), { signal });
     if (target) {
       // The reviewed repository is the only candidate; agents still acquire and inspect it themselves.
       const [owner = "", name = ""] = target.repository.url.split("/").slice(3);

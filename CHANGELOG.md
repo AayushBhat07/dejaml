@@ -9,6 +9,11 @@ in [docs/phases/](docs/phases/).
 
 ### Added
 
+- First ten gaps from the test on unseen papers (#41): a rejected repair gets one
+  more visit to the workshop, settings are no longer hidden with the result,
+  split repository links and repositories up to 1 GiB work, another source is
+  tried when a dataset download fails, and papers with results only in charts
+  get a warning. A paper that averages several runs is judged by one fixed rule.
 - Side tests for open papers that were not reproduced: up to three offline reruns,
   each with one listed difference switched to what the paper says, shown beside the
   unchanged result.

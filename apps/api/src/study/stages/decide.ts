@@ -2,11 +2,11 @@ import { launch } from "../agents.js";
 import { recordComparison, reveal } from "../blinding-session.js";
 import { INTERVAL_RULE } from "../blinding.js";
 import { type SupervisorVerdict, SupervisorVerdictSchema } from "../roles.js";
-import { describeDifference } from "../paper-code.js";
+import { describeDifference, fewerRuns, runsLeftToCode } from "../paper-code.js";
 import { willSideTest } from "../side-tests.js";
 import { runStage, skipThrough } from "../stage-runner.js";
 import type { DecideStageOutput, Study, StudyConclusion } from "../state.js";
-import { applySupervisor, decideStatus, type RevealedComparison, type StatusDecision } from "../verdict.js";
+import { applySupervisor, decideStatus, distinctRuns, type RevealedComparison, type StatusDecision } from "../verdict.js";
 
 /** Reveals the target, compares by code, and lets the Supervisor only lower the status. */
 export async function concludeStudy(study: Study): Promise<StudyConclusion> {
@@ -77,6 +77,7 @@ export function decide(study: Study, isCancelled: boolean): StatusDecision {
         interval: study.revealed.comparisonRule === INTERVAL_RULE,
       }
     : null;
+  const seeded = Boolean(study.planOut?.plan?.seed);
   const extra: string[] = [];
   if (
     study.revealed &&
@@ -96,7 +97,12 @@ export function decide(study: Study, isCancelled: boolean): StatusDecision {
     revealed: comparisonTarget,
     adapter: Boolean(study.planOut?.plan?.adapter),
     repaired: study.planOut?.workshop?.outcome === "frozen" ? (study.planOut.workshop.files.length ? "code" : "setup") : null,
-    codeDiffers: (study.planOut?.settingChecks ?? []).filter((item) => item.status === "differs").map(describeDifference),
+    codeDiffers: [
+      ...(study.planOut?.settingChecks ?? []).filter((item) => item.status === "differs").map(describeDifference),
+      ...[...new Set(engineers.map((item) => fewerRuns(runsLeftToCode(study), distinctRuns(item, seeded))))].filter(
+        (item) => item !== null,
+      ),
+    ],
     outcomes: engineers,
     engineersLaunched: engineers.length,
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { acceptanceBound, runSpread, seededCommand, spreadTooWide, T_975 } from "./interval.js";
+import { acceptanceBound, repeatCount, runSpread, seededCommand, spreadTooWide, T_975 } from "./interval.js";
 
 describe("run spread and the 95% prediction interval", () => {
   it("is zero for one run and for identical runs, and keeps their exact value", () => {
@@ -17,7 +17,7 @@ describe("run spread and the 95% prediction interval", () => {
     expect(runSpread([2, 1, 3])).toEqual(spread);
     expect(runSpread([10, 12]).halfWidth).toBeCloseTo(12.706 * Math.SQRT2 * Math.sqrt(1.5), 6);
     expect(() => runSpread([])).toThrow();
-    expect(() => runSpread([1, 2, 3, 4, 5, 6])).toThrow();
+    expect(() => runSpread(Array.from({ length: 11 }, (_, index) => index))).toThrow();
   });
 
   it("accepts within the wider of the tolerance and the interval, and caps a spread wider than 5 tolerances", () => {
@@ -25,6 +25,24 @@ describe("run spread and the 95% prediction interval", () => {
     expect(acceptanceBound(0.02, runSpread([0.8, 0.85, 0.9]))).toBeGreaterThan(0.02);
     expect(spreadTooWide(2, runSpread([79, 80, 81]))).toBe(false);
     expect(spreadTooWide(2, runSpread([60, 80, 100]))).toBe(true);
+  });
+});
+
+describe("how many repeats to make", () => {
+  const base = { configured: 2, paperRuns: null, seeded: true, firstRunMs: 60_000, budgetMs: 1_800_000 };
+
+  it("matches the runs the paper averages, when each repeat can take its own seed", () => {
+    expect(repeatCount(base)).toEqual({ wanted: 2, count: 2 });
+    expect(repeatCount({ ...base, paperRuns: 10 })).toEqual({ wanted: 9, count: 9 });
+    expect(repeatCount({ ...base, paperRuns: 100 })).toEqual({ wanted: 9, count: 9 });
+    expect(repeatCount({ ...base, paperRuns: 10, seeded: false })).toEqual({ wanted: 2, count: 2 });
+    expect(repeatCount({ ...base, paperRuns: 10, configured: 0 })).toEqual({ wanted: 0, count: 0 });
+  });
+
+  it("makes as many as fit in the time budget, so a slow run still gets one", () => {
+    expect(repeatCount({ ...base, firstRunMs: 1_796_000 })).toEqual({ wanted: 2, count: 1 });
+    expect(repeatCount({ ...base, paperRuns: 10, firstRunMs: 400_000 })).toEqual({ wanted: 9, count: 4 });
+    expect(repeatCount({ ...base, firstRunMs: 1_900_000 })).toEqual({ wanted: 2, count: 0 });
   });
 });
 

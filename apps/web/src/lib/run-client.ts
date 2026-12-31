@@ -177,6 +177,14 @@ export type WorkshopSummary = {
   reasons: string[];
   summary: string | null;
   changes: Array<{ path: string; kind: string; what: string; why: string }>;
+  dataSources?: Array<{
+    name: string;
+    source: string;
+    sameAsPaper: boolean;
+    shape: string;
+    paperShape: string | null;
+    shapeMatches: boolean | null;
+  }>;
   diff: string;
   scripts?: Array<{ purpose: string; exitCode: number | null; script: string }>;
   modelFiles: string[];
@@ -184,6 +192,8 @@ export type WorkshopSummary = {
   dataFiles: number;
   dataBytes: number;
   sites: Array<{ host: string; allowed: boolean; bytesDown: number }>;
+  /** The first repair, when its offline run was not accepted and the workshop opened again. */
+  earlier?: { reason: string; measured: number[]; summary: string | null; diff: string } | null;
 };
 
 /** Where replayed events came from, so the UI can label them honestly. */
@@ -382,6 +392,8 @@ function workshopFrom(workshop: Record<string, unknown>): WorkshopSummary | null
   if (!outcome) return null;
   const list = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.map(record) : []);
   const data = record(workshop.data);
+  const earlier = record(workshop.earlier);
+  const first = record(earlier.record);
   return {
     outcome,
     reasons: texts(workshop.reasons),
@@ -391,6 +403,14 @@ function workshopFrom(workshop: Record<string, unknown>): WorkshopSummary | null
       kind: String(item.kind ?? ""),
       what: String(item.what ?? ""),
       why: String(item.why ?? ""),
+    })),
+    dataSources: list(workshop.dataSources).map((item) => ({
+      name: String(item.name ?? ""),
+      source: String(item.source ?? ""),
+      sameAsPaper: item.sameAsPaper === true,
+      shape: String(item.shape ?? ""),
+      paperShape: text(item.paperShape),
+      shapeMatches: typeof item.shapeMatches === "boolean" ? item.shapeMatches : null,
     })),
     diff: text(workshop.diff) ?? "",
     scripts: list(workshop.scripts).map((item) => ({
@@ -407,6 +427,14 @@ function workshopFrom(workshop: Record<string, unknown>): WorkshopSummary | null
       allowed: item.allowed === true,
       bytesDown: num(item.bytesDown) ?? 0,
     })),
+    earlier: text(earlier.reason)
+      ? {
+          reason: text(earlier.reason)!,
+          measured: (Array.isArray(earlier.measured) ? earlier.measured : []).map(num).filter((value): value is number => value !== null),
+          summary: text(first.summary),
+          diff: text(first.diff) ?? "",
+        }
+      : null,
   };
 }
 

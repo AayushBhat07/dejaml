@@ -415,10 +415,14 @@ export class ScriptedModel implements StructuredModelClient {
   }
 }
 
-export async function paperPdf(withLink = true, repositoryUrl = "https://github.com/mtesha/tdl-vs-ml-urbanlandcover"): Promise<Uint8Array> {
+export async function paperPdf(
+  withLink = true,
+  repositoryUrl = "https://github.com/mtesha/tdl-vs-ml-urbanlandcover",
+  extra = "",
+): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
-  pdf.addPage([612, 792]).drawText("Urban Land Cover: Random Forest test accuracy of 81.66 percent on the test set.", {
+  pdf.addPage([612, 792]).drawText(`Urban Land Cover: Random Forest test accuracy of 81.66 percent on the test set.${extra}`, {
     x: 40,
     y: 730,
     size: 11,
