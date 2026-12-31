@@ -285,6 +285,9 @@ describe("summarizeReport", () => {
       costTime: null,
       runs: null,
       workshop: null,
+      settings: null,
+      sideTests: null,
+      toleranceNote: null,
     });
     expect(JSON.stringify(summary)).not.toContain("never read");
     expect(summarizeReport(null)).toBeNull();

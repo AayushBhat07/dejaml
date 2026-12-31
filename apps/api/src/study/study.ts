@@ -11,6 +11,7 @@ import { findValue } from "./blinding.js";
 import { LocalArtifactStore } from "../boundaries.js";
 import { cleanUpStudy } from "./cleanup.js";
 import { DEFAULT_CONDITION } from "./condition.js";
+import { runSideTests, willSideTest } from "./side-tests.js";
 import type { StudyContext } from "./context.js";
 import { finishLab } from "./engineer-lab.js";
 import { runControlRerun } from "./engineer-run.js";
@@ -81,7 +82,9 @@ async function openStudy(input: StudyInput, deps: MultiAgentDependencies, signal
     // Before the reveal, no request of any agent but the Paper Analyst may carry the sealed value,
     // unless the study's condition shows that value to the agents on purpose.
     requestGuard: (agent, text) => {
-      if (agent.role === "paper_analyst" || study.revealed || !ctx.sealedForScan || study.shown?.kind === "true") return null;
+      // The Planner that writes side tests starts after the reveal and stays blind (6.16).
+      const revealed = study.revealed && agent.role !== "reproduction_planner";
+      if (agent.role === "paper_analyst" || revealed || !ctx.sealedForScan || study.shown?.kind === "true") return null;
       return findValue(ctx.sealedForScan.value, ctx.sealedForScan.unit, text) ? "it carries the sealed paper value" : null;
     },
   });
@@ -278,6 +281,9 @@ export async function runMultiAgentStudy(input: StudyInput, deps: MultiAgentDepe
   }
   recordFinalStatus(study, conclusion);
   const controlRerun = study.condition.controlRerun ? await runControlRerun(study) : null;
+  // The result is recorded by now; side tests only add to the report. They follow the computed status: the Supervisor
+  // may lower "not reproduced" to inconclusive because the code differs from the paper, the case they exist for.
+  const sideTests = willSideTest(study, conclusion.decision.status) ? await runSideTests(study) : null;
 
   clearTimeout(deadline);
   input.signal.removeEventListener("abort", onAbort);
@@ -285,5 +291,5 @@ export async function runMultiAgentStudy(input: StudyInput, deps: MultiAgentDepe
   if (!cancelled) await saveWorkingCopy(study, conclusion);
   const cleanup = await cleanUpStudy(study);
   finishRun(study, conclusion);
-  return studyResult(study, conclusion, controlRerun, cleanup);
+  return studyResult(study, conclusion, controlRerun, cleanup, sideTests);
 }

@@ -280,6 +280,16 @@ describe("Live Run Dashboard", () => {
         reasons: [],
         summary: "Replaced removed library calls.",
         changes: [{ path: "utils.py", kind: "outdated_api", what: "np.float to float", why: "removed in NumPy 1.24" }],
+        dataSources: [
+          {
+            name: "Housing",
+            source: "https://www.openml.org/d/537",
+            sameAsPaper: false,
+            shape: "20640 rows, 9 columns",
+            paperShape: "20640 rows",
+            shapeMatches: true,
+          },
+        ],
         diff: "-np.float\n+float\n",
         scripts: [{ purpose: "Convert the data", exitCode: 0, script: "python convert.py" }],
         modelFiles: [],
@@ -296,8 +306,64 @@ describe("Live Run Dashboard", () => {
     const block = screen.getByTestId("workshop");
     expect(block.textContent).toContain("31 packages, 1 data file (2.0 MB)");
     expect(screen.getByTestId("workshop-changes").textContent).toContain("utils.py · Outdated library call: np.float to float");
+    expect(screen.getByTestId("workshop-data-sources").textContent).toBe(
+      "Data: Housing from https://www.openml.org/d/537, not the source the paper names. It has 20640 rows, 9 columns; the paper says 20640 rows.",
+    );
     expect(block.textContent).toContain("github.com refused");
     expect(screen.getByTestId("workshop-scripts").textContent).toContain("# 1. Convert the data (exit 0)\npython convert.py");
+  });
+
+  it("shows where the paper and its code differ, and whose tolerance was used", () => {
+    const base = { page: 5, path: "run.py", line: 81, excerpt: "best = np.argmin(rmse)", note: "It picks by RMSE." };
+    const report: ReportSummary = {
+      ...finalReport,
+      toleranceNote: "the ±0.15 the paper prints (standard error)",
+      settings: [
+        { ...base, id: "s1", statement: "learning rate 0.01", status: "matches" },
+        { ...base, id: "s2", statement: "rounds chosen by log-likelihood", status: "differs" },
+      ],
+    };
+    render(<LiveRun {...props} connection="closed" log={logOf(studyEvents)} report={report} />);
+    const block = screen.getByTestId("paper-code");
+    expect(block.textContent).toContain("in 1 of 2 settings");
+    expect(block.querySelector("li")!.textContent).toMatch(/^Differs.*run\.py:81/u);
+    expect(screen.getByTestId("tolerance-note").textContent).toContain("±0.15 the paper prints");
+    expect(screen.queryByTestId("side-tests")).toBeNull();
+  });
+
+  it("shows every side test beside the unchanged result", () => {
+    const sideTests: ReportSummary["sideTests"] = {
+      tests: [
+        {
+          id: "s1",
+          statement: "rounds by NLL",
+          why: "Uses NLL.",
+          value: 2.46,
+          withinTolerance: true,
+          problem: null,
+          change: "run.py\n- a\n+ b",
+        },
+        {
+          id: "s2",
+          statement: "learning rate 0.01",
+          why: "Too vague.",
+          value: null,
+          withinTolerance: null,
+          problem: "timed out",
+          change: "",
+        },
+      ],
+      untested: ["batch size 10"],
+      skipped: null,
+    };
+    render(<LiveRun {...props} connection="closed" log={logOf(studyEvents)} report={{ ...finalReport, sideTests }} />);
+    const block = screen.getByTestId("side-tests");
+    expect(block.textContent).toContain("in 1 of 2 side tests");
+    expect([...block.querySelectorAll("li")].map((item) => item.textContent)).toEqual([
+      expect.stringMatching(/^Within tolerance 2\.46 rounds by NLL/u),
+      expect.stringMatching(/^No number.*timed out/u),
+    ]);
+    expect(block.textContent).toContain("Not tested: batch size 10");
   });
 
   it("shows repeated runs as dots with their 95% interval and the paper's value; no block in older reports", () => {

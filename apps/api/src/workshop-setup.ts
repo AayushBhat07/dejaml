@@ -24,6 +24,8 @@ export const WORKSHOP_HOSTS = [
   "ndownloader.figshare.com",
   "ossci-datasets.s3.amazonaws.com",
   "www.cs.toronto.edu",
+  "www.csie.ntu.edu.tw",
+  "lib.stat.cmu.edu",
   "timeseriesclassification.com",
   "www.timeseriesclassification.com",
 ];

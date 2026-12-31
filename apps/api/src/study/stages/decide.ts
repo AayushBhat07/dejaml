@@ -2,9 +2,11 @@ import { launch } from "../agents.js";
 import { recordComparison, reveal } from "../blinding-session.js";
 import { INTERVAL_RULE } from "../blinding.js";
 import { type SupervisorVerdict, SupervisorVerdictSchema } from "../roles.js";
+import { describeDifference, fewerRuns, runsLeftToCode } from "../paper-code.js";
+import { willSideTest } from "../side-tests.js";
 import { runStage, skipThrough } from "../stage-runner.js";
 import type { DecideStageOutput, Study, StudyConclusion } from "../state.js";
-import { applySupervisor, decideStatus, type RevealedComparison, type StatusDecision } from "../verdict.js";
+import { applySupervisor, decideStatus, distinctRuns, type RevealedComparison, type StatusDecision } from "../verdict.js";
 
 /** Reveals the target, compares by code, and lets the Supervisor only lower the status. */
 export async function concludeStudy(study: Study): Promise<StudyConclusion> {
@@ -30,6 +32,12 @@ export async function concludeStudy(study: Study): Promise<StudyConclusion> {
           repeatRuns: (engineer.repeats ?? []).map(({ receiptId, value, problem }) => ({ receiptId, value, problem })),
           repeatsSkipped: engineer.repeatsSkipped ?? null,
         })),
+        ...(willSideTest(study, computed.status)
+          ? {
+              sideTests:
+                "Code reruns the listed paper-against-code differences one at a time after your verdict and shows the numbers next to it. Judge without them, and do not write that they were not run.",
+            }
+          : {}),
       },
       schema: SupervisorVerdictSchema,
     });
@@ -37,7 +45,7 @@ export async function concludeStudy(study: Study): Promise<StudyConclusion> {
     if (outcome.status === "completed" && outcome.result) proposal = outcome.result;
     const applied = applySupervisor(computed.status, proposal?.proposedStatus ?? null);
     const reasons = [...computed.reasons];
-    if (applied.overridden) reasons.push(`the Supervisor made the result more cautious: ${proposal!.rationale.slice(0, 500)}`);
+    if (applied.overridden) reasons.push(`the Supervisor made the result more cautious: ${proposal!.rationale}`);
     board.post({
       kind: "status_decision",
       authorAgentId: null,
@@ -69,6 +77,7 @@ export function decide(study: Study, isCancelled: boolean): StatusDecision {
         interval: study.revealed.comparisonRule === INTERVAL_RULE,
       }
     : null;
+  const seeded = Boolean(study.planOut?.plan?.seed);
   const extra: string[] = [];
   if (
     study.revealed &&
@@ -88,6 +97,12 @@ export function decide(study: Study, isCancelled: boolean): StatusDecision {
     revealed: comparisonTarget,
     adapter: Boolean(study.planOut?.plan?.adapter),
     repaired: study.planOut?.workshop?.outcome === "frozen" ? (study.planOut.workshop.files.length ? "code" : "setup") : null,
+    codeDiffers: [
+      ...(study.planOut?.settingChecks ?? []).filter((item) => item.status === "differs").map(describeDifference),
+      ...[...new Set(engineers.map((item) => fewerRuns(runsLeftToCode(study), distinctRuns(item, seeded))))].filter(
+        (item) => item !== null,
+      ),
+    ],
     outcomes: engineers,
     engineersLaunched: engineers.length,
   });

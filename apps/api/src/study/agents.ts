@@ -25,6 +25,8 @@ import {
   TARGETED_INSTRUCTIONS,
 } from "./roles.js";
 import { generation } from "./stage-runner.js";
+import { ANALYST_SETTINGS, OpenPaperClaimResultSchema, OpenPlanSchema, PLANNER_SETTINGS } from "./paper-code.js";
+import { SIDE_TEST_GRANTS, SIDE_TEST_INSTRUCTIONS, SideTestPlanSchema } from "./side-tests.js";
 import type { Study } from "./state.js";
 import { RepairSchema, WORKSHOP_ENGINEER, WORKSHOP_GRANTS, WORKSHOP_INSTRUCTIONS, WORKSHOP_REVIEW, workshopLimits } from "./workshop.js";
 
@@ -37,11 +39,17 @@ export function resultSchemaFor(role: AgentRole, task: Record<string, unknown>):
   const kind = (task.inputs as Record<string, unknown> | undefined)?.resultKind;
   switch (role) {
     case "paper_analyst":
-      return PaperClaimResultSchema;
+      return kind === "open" ? OpenPaperClaimResultSchema : PaperClaimResultSchema;
     case "repository_analyst":
       return RepositoryMappingSchema;
     case "reproduction_planner":
-      return kind === "workshop" ? RepairSchema : PlanSchema;
+      return kind === "workshop"
+        ? RepairSchema
+        : kind === "side_tests"
+          ? SideTestPlanSchema
+          : kind === "open"
+            ? OpenPlanSchema
+            : PlanSchema;
     case "lab_engineer":
       return SubmissionSchema;
     case "debugger":
@@ -80,9 +88,24 @@ export async function launch<T>(
   const standing = (target ? TARGETED_INSTRUCTIONS[role] : undefined) ?? INSTRUCTIONS[role];
   const repaired = study.ctx.contract?.dataset.source.kind === "workshop";
   const note = !repaired ? null : role === "independent_reviewer" ? WORKSHOP_REVIEW : role === "lab_engineer" ? WORKSHOP_ENGINEER : null;
-  const base = options.workshop ? WORKSHOP_INSTRUCTIONS : note ? `${standing}\n${note}` : standing;
+  const settings =
+    options.inputs?.resultKind !== "open"
+      ? null
+      : role === "paper_analyst"
+        ? ANALYST_SETTINGS
+        : role === "reproduction_planner"
+          ? PLANNER_SETTINGS
+          : null;
+  const added = [note, settings].filter(Boolean).join("\n");
+  const base = options.workshop
+    ? WORKSHOP_INSTRUCTIONS
+    : options.sideTests
+      ? SIDE_TEST_INSTRUCTIONS
+      : added
+        ? `${standing}\n${added}`
+        : standing;
   const instructions =
-    planRevision && role === "reproduction_planner" && !options.workshop
+    planRevision && role === "reproduction_planner" && !options.workshop && !options.sideTests
       ? `${base}\n${PLAN_REVISION_PATHS}`
       : planRevision && role === "independent_reviewer"
         ? `${base}\n${PLAN_REVISION_REVIEW}`
@@ -104,7 +127,7 @@ export async function launch<T>(
       study.shown && !study.revealed && SHOWN_ROLES.has(role)
         ? { ...options.inputs, ...paperResultInput(condition, study.shown) }
         : options.inputs,
-    grants: [...(options.workshop ? WORKSHOP_GRANTS : ROLE_GRANTS[role])],
+    grants: [...(options.workshop ? WORKSHOP_GRANTS : options.sideTests ? SIDE_TEST_GRANTS : ROLE_GRANTS[role])],
     // Plan revision mode also reminds every agent to finish when its last few turns remain.
     limits: {
       ...ROLE_LIMITS[role],
@@ -117,7 +140,11 @@ export async function launch<T>(
     },
     result: {
       schema: options.schema,
-      description: options.workshop ? "The working repair with every change, or blocked with the reason." : RESULT_DESCRIPTIONS[role],
+      description: options.workshop
+        ? "The working repair with every change, or blocked with the reason."
+        : options.sideTests
+          ? "One entry per listed difference: its one small change, or cannot with the reason."
+          : RESULT_DESCRIPTIONS[role],
     },
     provider,
   });

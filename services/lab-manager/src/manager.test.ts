@@ -528,7 +528,14 @@ describe("sealed labs on an explicit platform", () => {
         expect(everything).not.toContain(key);
         expect(everything).not.toContain(value);
       }
-      expect(createArgs().some((arg) => arg === "--env" || arg === "-e" || arg.startsWith("--env-file"))).toBe(false);
+      const args = createArgs();
+      expect(args.some((arg) => arg === "-e" || arg.startsWith("--env-file") || arg.startsWith("--env="))).toBe(false);
+      // Only the maths thread counts are set, each with its value, so nothing is forwarded from the host.
+      expect(args.flatMap((arg, index) => (arg === "--env" ? [args[index + 1]] : []))).toEqual([
+        "OMP_NUM_THREADS=2",
+        "OPENBLAS_NUM_THREADS=2",
+        "MKL_NUM_THREADS=2",
+      ]);
       // The Docker CLI itself runs with a minimal environment, so it has nothing to forward.
       const cliEnv = await new DockerCliRuntime("env").docker([]);
       for (const [key, value] of Object.entries(secrets)) {

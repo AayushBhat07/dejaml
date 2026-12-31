@@ -200,6 +200,36 @@ describe("leak detection", () => {
     expect(withholdValue(SENTINEL, "fraction", "got 0.3142 (31.42%), not 0.5")).toBe("got [withheld] ([withheld]%), not 0.5");
     expect(withholdValue(0.98, "fraction", "AUC 0 . 98 and 98 .0%, not 0 . 95")).toBe("AUC [withheld] and [withheld]%, not 0 . 95");
     expect(findValue(SENTINEL, "fraction", "got 0 . 3142")).toBe("0.3142");
+  });
+
+  it("keeps a setting that equals a short rounding readable, and hides the same number as a result", () => {
+    const hide = (text: string): string => withholdValue(0.884, "score", text);
+    for (const setting of [
+      "pinball loss with beta=0.9",
+      "β ∈ {0.1, 0.5, 0.9}",
+      "quantile levels 0.1, 0.5 and 0.9",
+      "a learning rate of 0.9",
+      "xgboost==0.9",
+      "python run.py --beta 0.9",
+      '"subsample": 0.9',
+    ])
+      expect(hide(setting)).toBe(setting);
+    for (const result of [
+      "R² of 0.9",
+      "R² = 0.9",
+      "test_accuracy=0.9",
+      "accuracy at beta 0.5 is 0.9",
+      "about 0.9",
+      "BOSS = 0.9",
+      "0.88",
+      "--score 0.9",
+    ])
+      expect(hide(result), result).toContain("[withheld]");
+    // The value itself goes everywhere, a setting's name notwithstanding.
+    expect(hide("beta=0.884")).toBe("beta=[withheld]");
+    expect(withholdInJson(0.884, "score", { argv: ["run.py", "--beta", "0.9", "0.9"] })).toEqual({
+      argv: ["run.py", "--beta", "0.9", "[withheld]"],
+    });
     expect(withholdInJson(SENTINEL, "fraction", { a: [`x ${SENTINEL}`], b: SENTINEL, c: 2 })).toEqual({
       a: ["x [withheld]"],
       b: null,
@@ -241,7 +271,8 @@ describe("leak detection", () => {
 describe("execution view", () => {
   it("knows that a negative log-likelihood is better when lower", () => {
     expect(["test NLL", "negative log-likelihood", "CRPS"].map(metricDirection)).toEqual(Array(3).fill("lower_is_better"));
-    expect(["accuracy", "log-likelihood"].map(metricDirection)).toEqual(Array(2).fill("higher_is_better"));
+    expect(["ECE (%)", "WER", "misclassification rate"].map(metricDirection)).toEqual(Array(3).fill("lower_is_better"));
+    expect(["accuracy", "answer accuracy", "log-likelihood"].map(metricDirection)).toEqual(Array(3).fill("higher_is_better"));
   });
 
   it("drops the reported value, tolerance and paper reference, and adds the metric's direction", () => {

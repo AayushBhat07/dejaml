@@ -2,6 +2,7 @@ import { launch } from "../agents.js";
 import { agentsStarted, sealedView, sealFromClaim, withhold } from "../blinding-session.js";
 import { executionClaim, forwardableMapping } from "../blinding.js";
 import { checkExcerpt } from "../contract.js";
+import { claimQuoteProblems, comparesCode, OpenPaperClaimResultSchema } from "../paper-code.js";
 import { PaperClaimResultSchema, RepositoryMappingSchema } from "../roles.js";
 import { runStage } from "../stage-runner.js";
 import type { PaperStageOutput, RepositoryStageOutput, Study } from "../state.js";
@@ -15,6 +16,7 @@ export async function analyse(study: Study): Promise<void> {
     candidates: input.candidates.map((candidate) => candidate.repositoryUrl),
     platform: config.platform.containerPlatform,
   }));
+  const compares = comparesCode(study);
   const urls = input.candidates.map((candidate) => candidate.repositoryUrl);
   // The two analysts run at the same time and never see each other's findings.
   [study.paperOut, study.repoOut] = await Promise.all([
@@ -26,11 +28,12 @@ export async function analyse(study: Study): Promise<void> {
         inputs: {
           paper: { name: input.paper.file.originalName, pages: input.paper.pageCount },
           repositoryCandidates: urls,
+          ...(compares ? { resultKind: "open" } : {}),
           ...(target ? { reviewedTarget: paperAnalystTarget(target) } : {}),
         },
         // A ready claim's excerpt is checked against the page when the analyst finishes, so a paraphrased or
         // shortened excerpt comes back to the analyst to fix instead of failing plan review later.
-        schema: PaperClaimResultSchema.superRefine((result, issues) => {
+        schema: (compares ? OpenPaperClaimResultSchema : PaperClaimResultSchema).superRefine((result, issues) => {
           if (result.status !== "ready" || !result.claim) return;
           const problem = checkExcerpt(result.claim, ctx.paper.pages);
           if (problem)
@@ -39,6 +42,8 @@ export async function analyse(study: Study): Promise<void> {
               path: ["claim", "excerpt"],
               message: `${problem}. Copy the excerpt character for character from that page (no "...", no reformatting).`,
             });
+          for (const message of claimQuoteProblems(result.claim, ctx.paper.pages))
+            issues.addIssue({ code: "custom", path: ["claim"], message: `${message}. Copy it character for character, or leave it out.` });
         }),
       });
       const outcome = await handle.done;

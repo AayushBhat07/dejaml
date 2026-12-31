@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,6 +58,7 @@ function leaks(value: unknown): string[] {
 
 type Mode =
   | "honest"
+  | "no_claim"
   | "workshop"
   | "workshop_undeclared"
   | "workshop_leaks"
@@ -78,8 +80,13 @@ class SentinelProvider implements ChatProvider {
   plans = 0;
   /** The first blind review rejects the run and the Supervisor asks for one re-plan. */
   rejectFirstReview = false;
+  rejectEveryReview = false;
   /** The Paper Analyst first submits a shortened excerpt ("..."), as Kimi did, and must fix it. */
   shortenExcerptFirst = false;
+  /** The Paper Analyst lists settings; the Planner answers one with real code and one with code that is not there. */
+  compareSettings = false;
+  /** The Supervisor's final answer; null keeps the computed status. */
+  supervisorVerdict: { proposedStatus: string; rationale: string } | null = null;
   requirements: string[] = [];
   #reviews = 0;
   #replanned = false;
@@ -155,6 +162,16 @@ class SentinelProvider implements ChatProvider {
       blockedReason: blocked ? "the dataset needs a signed licence" : null,
       entrypoint: "train.py",
       datasetName: "GunPoint",
+      dataSources: [
+        {
+          name: "GunPoint",
+          source: "https://timeseriesclassification.com",
+          sameAsPaper: false,
+          shape: "200 rows, 150 columns",
+          paperShape: null,
+          shapeMatches: null,
+        },
+      ],
       changes: declared ? [{ path: "train.py", kind: "data_location", what: "reads the local copy", why: "no network in the lab" }] : [],
       adapter: null,
       risks: [],
@@ -171,6 +188,14 @@ class SentinelProvider implements ChatProvider {
     switch (role) {
       case "Paper Analyst":
         if (turn === 0) return [{ name: "paper_read_page", input: { page: 1 } }];
+        if (this.mode === "no_claim")
+          return finish({
+            status: "inconclusive",
+            summary: "Results appear only in figures.",
+            selectedRepositoryUrl: REPO,
+            claim: null,
+            reasons: ["no printed result"],
+          });
         return finish({
           status: "ready",
           summary: `Table 2 reports BOSS accuracy ${SENTINEL} on GunPoint.`,
@@ -190,6 +215,15 @@ class SentinelProvider implements ChatProvider {
                 ? `BOSS accuracy ... ${SENTINEL} on the GunPoint`
                 : `BOSS accuracy of ${SENTINEL} on the GunPoint`,
             missingFields: [],
+            ...(this.compareSettings
+              ? {
+                  runsAveraged: 10,
+                  settings: [
+                    { kind: "model_selection", statement: "the test set is GunPoint", page: 1, excerpt: `${SENTINEL} on the GunPoint` },
+                    { kind: "metric", statement: "test accuracy", page: 1, excerpt: "on the GunPoint test set" },
+                  ],
+                }
+              : {}),
           },
           reasons: [],
         });
@@ -210,6 +244,23 @@ class SentinelProvider implements ChatProvider {
         });
       case "Reproduction Planner":
         if (inputs.resultKind === "workshop") return this.#repair(turn, finish);
+        if (inputs.resultKind === "side_tests") {
+          // The board holds the result by now, so this agent may not read it.
+          if (turn === 0) return [{ name: "board_read", input: {} }];
+          // The first try quotes text that is not in the file, which is sent back.
+          const find = turn === 1 ? "print('nothing')" : "print('training')";
+          return finish({
+            tests: [
+              {
+                id: "s1",
+                status: "ready",
+                why: "Evaluates.",
+                edits: [{ path: "train.py", find, replace: "print('testing')" }],
+                argv: null,
+              },
+            ],
+          });
+        }
         // Asking for the paper is denied: the Planner has no paper tools.
         if (turn === 0) return [{ name: "paper_read_page", input: { page: 1 } }];
         if (turn === 1) return [{ name: "board_read", input: {} }];
@@ -240,6 +291,17 @@ class SentinelProvider implements ChatProvider {
           stopConditions: ["the command exits non-zero"],
           adapter: null,
           risks: [],
+          // The first try leaves out s2, which is sent back.
+          ...(this.compareSettings
+            ? {
+                settingChecks: [
+                  { id: "s1", status: "differs", path: "train.py", excerpt: "print('training')", note: "It evaluates nothing." },
+                  ...(turn === 3
+                    ? []
+                    : [{ id: "s2", status: "matches", path: "train.py", excerpt: "score = made_up()", note: "Computed here." }]),
+                ],
+              }
+            : {}),
         });
       case "Lab Engineer": {
         // Reading the paper is denied: Engineers have no paper tools.
@@ -281,7 +343,7 @@ class SentinelProvider implements ChatProvider {
         if (turn === 1) return [{ name: "board_read", input: {} }];
         if (turn === 2) return [{ name: "repo_read", input: { path: "notebooks/eval.ipynb" } }];
         if (turn === 3) return [{ name: "artifact_read", input: { engineerAgentId: key, path: "artifacts/result.json" } }];
-        if (this.rejectFirstReview && this.#reviews++ === 0)
+        if (this.rejectEveryReview || (this.rejectFirstReview && this.#reviews++ === 0))
           return finish({
             equivalence: "not_equivalent",
             rewrittenCode: [],
@@ -307,7 +369,9 @@ class SentinelProvider implements ChatProvider {
       }
       case "Supervisor":
         if (inputs.resultKind === "verdict")
-          return finish({ proposedStatus: inputs.computedStatus, rationale: "the evidence supports it" });
+          return finish(this.supervisorVerdict ?? { proposedStatus: inputs.computedStatus, rationale: "the evidence supports it" });
+        if (this.rejectEveryReview && inputs.checkpoint === "after_review")
+          return finish({ action: "replan", reason: "reviewer_rejected_replan", guidance: "run the approved code unchanged" });
         if (this.rejectFirstReview && this.#reviews === 1 && !this.#replanned) {
           this.#replanned = true;
           return finish({ action: "replan", reason: "reviewer_rejected_replan", guidance: "run the approved code unchanged" });
@@ -415,13 +479,15 @@ async function sentinelTarget(): Promise<ClaimTarget> {
 const HASH = (digit: string): string => digit.repeat(64);
 
 /** A workshop without Docker: it records what the agent asked for and leaves one changed file, one data file and one package. */
-function fakeWorkshop(calls: string[]): WorkshopPort {
+function fakeWorkshop(calls: string[], problems: string[] = [], opened: unknown[] = []): WorkshopPort {
   return {
     allowedHosts: ["pypi.org"],
     images: fixedLabImagePort({ name: "dejaml/python-workshop:0.1.0", expectedImageId: STAND_IN_IMAGE_ID }),
     maxInputTokens: 1_000_000,
     maxMinutes: 5,
-    open: async () => {
+    open: async ({ resume }) => {
+      opened.push(resume ?? null);
+      if (resume) for (const dir of [resume.repositoryDir, resume.dataDir, resume.environmentDir]) await rm(dir, { recursive: true });
       let python: "3.11" | null = null;
       const run = { exitCode: 0, timedOut: false, durationMs: 5, stdoutTail: "", stderrTail: "" };
       return {
@@ -448,7 +514,7 @@ function fakeWorkshop(calls: string[]): WorkshopPort {
           data: { files: [{ path: "gun.csv", kind: "file", bytes: 9, sha256: HASH("3") }], fileCount: 1, bytes: 9, sha256: HASH("4") },
           environment: {
             packages: [{ name: "numpy", version: "2.1.0", editable: false, recordSha256: HASH("5") }],
-            problems: [],
+            problems,
             sha256: HASH("6"),
             python: "3.11",
           },
@@ -482,10 +548,15 @@ async function study(
     observedPercent?: number;
     condition?: Partial<StudyCondition>;
     resultSequence?: number[];
+    resultForCheckout?: (directory: string) => number;
     openLabEdits?: ScriptedRuntime["openLabEdits"];
     planRevision?: boolean;
     rejectFirstReview?: boolean;
+    /** Every Reviewer rejects, and the Supervisor always asks for a new plan. */
+    rejectEveryReview?: boolean;
     shortenExcerptFirst?: boolean;
+    compareSettings?: boolean;
+    supervisorVerdict?: { proposedStatus: string; rationale: string };
     tape?: RunTape;
     /** Plans one package, prepared by a stand-in. */
     dependencies?: DependencyPort;
@@ -501,11 +572,15 @@ async function study(
   const runtime = new ScriptedRuntime();
   if (options.observedPercent !== undefined) runtime.resultAccuracyPercent = options.observedPercent;
   if (options.resultSequence) runtime.resultSequence = options.resultSequence;
+  if (options.resultForCheckout) runtime.resultForCheckout = options.resultForCheckout;
   if (options.openLabEdits) runtime.openLabEdits = options.openLabEdits;
   const labs = new LabManager({ runtime, labRoot: join(work, "labs"), events: (event) => store.appendEvent(event) });
   const provider = new SentinelProvider(mode);
   if (options.rejectFirstReview) provider.rejectFirstReview = true;
+  if (options.rejectEveryReview) provider.rejectEveryReview = true;
   if (options.shortenExcerptFirst) provider.shortenExcerptFirst = true;
+  if (options.compareSettings) provider.compareSettings = true;
+  if (options.supervisorVerdict) provider.supervisorVerdict = options.supervisorVerdict;
   if (options.dependencies) provider.requirements = ["pyts==0.13.0"];
   const runId = options.resumeRunId ?? store.createRun({ fileName: "sentinel.pdf" }).id;
   if (options.resumeRunId) await recoverAfterRestart({ store, labs });
@@ -537,7 +612,7 @@ async function study(
         datasetPolicy: { allowedHosts: [], maxRedirects: 3, maxBytes: 1024, timeoutMs: 1000 } as never,
         maxStudyMs: 60_000,
         commandTimeoutSeconds: 60,
-        maxReplans: options.planRevision || options.rejectFirstReview ? 1 : 0,
+        maxReplans: options.planRevision || options.rejectFirstReview || options.rejectEveryReview ? 1 : 0,
         ...(options.planRevision ? { planRevision: true } : {}),
         ...(options.repeatRuns !== undefined ? { repeatRuns: options.repeatRuns } : {}),
         trustedConstraints: [],
@@ -552,6 +627,18 @@ async function study(
 }
 
 describe("online workshop: an open paper the ordinary route cannot run", () => {
+  it("does not start a timed trial that would be refused afterwards", async () => {
+    const calls: string[] = [];
+    const { provider, result } = await study("workshop", {
+      target: false,
+      workshop: fakeWorkshop(calls, ["numpy was installed from a folder"]),
+    });
+    expect(calls).toContain("run pip install numpy");
+    expect(calls.join(" ")).not.toMatch(/trial|freeze/u);
+    expect(JSON.stringify(provider.requests.map((item) => item.request))).toContain("numpy was installed from a folder");
+    expect(result.report.result.observedValue ?? null).toBeNull();
+  });
+
   it("repairs once, freezes by hash, runs the repaired code offline, and is at most partially reproduced", async () => {
     const calls: string[] = [];
     const { store, runtime, provider, runId, result } = await study("workshop", {
@@ -596,6 +683,27 @@ describe("online workshop: an open paper the ordinary route cannot run", () => {
     const reviewer = provider.requests.filter((item) => item.role === "Independent Reviewer").at(-1)!.request;
     expect(JSON.stringify(reviewer.messages)).toContain("load('/workspace/case/data')");
     expect(reviewer.system).toMatch(/repaired in an online workshop/u);
+  });
+
+  it("gives the repair agent the paper's settings and the runs it averages, without the value", async () => {
+    const { store, provider, runId, result } = await study("workshop", {
+      target: false,
+      compareSettings: true,
+      workshop: fakeWorkshop([]),
+    });
+    const repairer = store.ledger
+      .listAgents(runId)
+      .find((agent) => (agent.task as { inputs?: { resultKind?: string } }).inputs?.resultKind === "workshop")!;
+    expect((repairer.task as { inputs: Record<string, unknown> }).inputs).toMatchObject({
+      paperRuns: 10,
+      paperSettings: [
+        { id: "s1", kind: "model_selection", statement: "the test set is GunPoint" },
+        { id: "s2", kind: "metric" },
+      ],
+    });
+    expect(result.report.workshop?.dataSources).toEqual([expect.objectContaining({ name: "GunPoint", sameAsPaper: false })]);
+    for (const { role, request } of provider.requests.filter((item) => item.role !== "Paper Analyst" && item.role !== "Supervisor"))
+      expect(leaks(request), role).toEqual([]);
   });
 
   it("saves a working copy with the authors' code, the fixes, the data and the approved command", async () => {
@@ -649,6 +757,64 @@ describe("online workshop: an open paper the ordinary route cannot run", () => {
     expect(calls.filter((call) => call === "close")).toHaveLength(1);
     expect(result.report.result.status).toBe("inconclusive");
     expect(result.report.result.reasons.join(" ")).toMatch(/signed licence/u);
+  });
+
+  it("goes back once when the Reviewer rejects the first run, continuing from what was frozen", async () => {
+    const calls: string[] = [];
+    const opened: unknown[] = [];
+    let round = 0;
+    const { store, provider, runId, result } = await study("workshop", {
+      target: false,
+      resultForCheckout: () => [20, 31][round++]!,
+      rejectFirstReview: true,
+      workshop: fakeWorkshop(calls, [], opened),
+    });
+    const { report } = result;
+    expect(calls.filter((call) => call === "freeze")).toHaveLength(2);
+    expect(opened).toEqual([null, expect.objectContaining({ python: "3.11", adapter: null })]);
+    expect(report.result).toMatchObject({ status: "partially_reproduced", observedValue: 0.31 });
+    expect(report.workshop?.earlier).toMatchObject({
+      reason: "run the approved code unchanged",
+      measured: [0.2],
+      record: { outcome: "frozen" },
+    });
+    // The scripts that fetched the data the first time still reach the Reviewer.
+    expect(report.workshop?.scripts).toHaveLength(2);
+    const second = store.ledger
+      .listAgents(runId)
+      .filter((agent) => (agent.task as { inputs?: { resultKind?: string } }).inputs?.resultKind === "workshop")
+      .at(-1)!;
+    expect((second.task as { inputs: Record<string, unknown> }).inputs.previousAttempt).toMatchObject({
+      reason: "run the approved code unchanged",
+      changes: [{ path: "train.py" }],
+    });
+    for (const { role, request } of provider.requests.filter((item) => item.role !== "Paper Analyst" && item.role !== "Supervisor"))
+      expect(leaks(request), role).toEqual([]);
+  });
+
+  it("stops after a second rejection, with both attempts in the report", async () => {
+    const calls: string[] = [];
+    let round = 0;
+    const { store, runId, result } = await study("workshop", {
+      target: false,
+      resultForCheckout: () => [20, 21][round++]!,
+      rejectEveryReview: true,
+      workshop: fakeWorkshop(calls),
+    });
+    expect(calls.filter((call) => call === "freeze")).toHaveLength(2);
+    expect(result.report.workshop?.earlier?.measured).toEqual([0.2]);
+    expect(result.report.engineers.map((item) => item.value)).toEqual([0.21]);
+    expect(result.report.result.status).not.toMatch(/reproduced$/u);
+    // Revealed with no accepted number: the comparison was not reached, and nothing else is reported as wrong.
+    expect(result.report.blinding.revealed).toBe(true);
+    const failed = proveBlinding({ store, runId, report: result.report }).filter((item) => !item.pass);
+    expect(failed).toEqual([
+      expect.objectContaining({ name: expect.stringMatching(/^comparison recomputes/u) as string, notReached: true }),
+    ]);
+    // A comparison that was recorded but is missing from the report is still a failure.
+    const hidden = structuredClone(result.report);
+    hidden.blinding.records.find((item) => item.phase === "deterministic_comparison")!.record.comparison = { observed: 1 };
+    expect(proveBlinding({ store, runId, report: hidden }).filter((item) => !item.pass && !item.notReached)).toHaveLength(1);
   });
 
   it("stays closed for reviewed targets and for papers that run without it", async () => {
@@ -850,6 +1016,14 @@ describe("blinded study: the sentinel value never reaches a blind agent, the bro
     ).toEqual(expect.arrayContaining(["commitments recorded in the required order", "sealed commitment verified at the reveal"]));
   });
 
+  it("a paper with no testable claim leaves checks not reached, never failed", async () => {
+    const { store, runId, result } = await study("no_claim", { target: false });
+    expect(result.report.result.reasons.join(" ")).toMatch(/no testable claim/u);
+    const failed = proveBlinding({ store, runId, report: result.report }).filter((item) => !item.pass);
+    expect(failed.length).toBeGreaterThan(0);
+    expect(failed.filter((item) => !item.notReached)).toEqual([]);
+  });
+
   it("plan revision mode refuses an output path that misses the metric file and re-plans once; the published protocol only warns", async () => {
     const published = await study("planner_wrong_output", { target: true });
     expect(published.provider.plans).toBe(1);
@@ -909,6 +1083,86 @@ describe("blinded study: the sentinel value never reaches a blind agent, the bro
       if (!["Reproduction Planner", "Lab Engineer", "Independent Reviewer"].includes(role)) continue;
       expect(leaks(request), role).toEqual([]);
     }
+  });
+
+  it("compares the paper's settings with the code before the run, checks the quotes, and never shows the Planner a page quote", async () => {
+    const { store, provider, runId, result } = await study("honest", { target: false, observedPercent: 31.4, compareSettings: true });
+    const { report } = result;
+    expect(report.settings).toMatchObject([
+      { id: "s1", status: "differs", path: "train.py", line: 1 },
+      // The cited code is not in the file, so the claim that it matches is not believed.
+      { id: "s2", status: "not_found", path: null, note: "the cited code was not found in the repository" },
+    ]);
+    expect(report.result.status).toBe("partially_reproduced");
+    expect(report.result.reasons.join(" ")).toContain('the paper says "the test set is GunPoint", but the code differs (train.py:1)');
+    expect(report.result.toleranceNote).toMatch(/gives no tolerance/u);
+    // The paper averages 10 runs and the script makes one: said next to the result, and never a reason to reject it.
+    expect(report.result.reasons.join(" ")).toContain("the paper's number averages 10 runs, and this result is one run");
+    const reviewer = store.ledger.listAgents(runId).find((agent) => agent.role === "independent_reviewer")!;
+    expect((reviewer.task as { inputs: Record<string, unknown> }).inputs).toMatchObject({
+      paperRuns: 10,
+      severalRuns: expect.stringContaining("is not a reason for `not_equivalent`"),
+    });
+    const events = store.listEvents(runId).map((event) => event.type);
+    expect(events.indexOf("settings_compared")).toBeLessThan(events.indexOf("official_run"));
+    for (const { role, request } of provider.requests) if (role === "Reproduction Planner") expect(leaks(request)).toEqual([]);
+    expect(proveBlinding({ store, runId, report }).filter((item) => !item.pass)).toEqual([]);
+  });
+
+  it("side tests: after a result that was not reproduced, reruns with one listed difference changed and keeps the result", async () => {
+    const { store, provider, runId, result } = await study("honest", {
+      target: false,
+      // The paper's number comes back only when the lab runs the changed code.
+      resultForCheckout: (directory) => (readFileSync(join(directory, "train.py"), "utf8").includes("testing") ? 31.4 : 79.88),
+      compareSettings: true,
+    });
+    const { report } = result;
+    expect(report.result).toMatchObject({ status: "not_reproduced", observedValue: 0.7988 });
+    expect(report.sideTests).toMatchObject({
+      tests: [{ id: "s1", status: "measured", value: 0.314, withinTolerance: true, edits: [{ replace: "print('testing')" }] }],
+      untested: [],
+      skipped: null,
+    });
+    const events = store.listEvents(runId).map((event) => event.type);
+    expect(events.indexOf("final_status")).toBeLessThan(events.indexOf("side_tests_planned"));
+    // Its author is as blind as the first Planner: no paper value and no measurement, and the board is refused.
+    const author = store.ledger.listAgents(runId).filter((agent) => agent.role === "reproduction_planner")[1]!;
+    expect(leaks(author.task)).toEqual([]);
+    expect(JSON.stringify(author.task)).not.toMatch(/79\.88|0\.7988/u);
+    expect(author.grants).not.toContain("board_read");
+    for (const { role, request } of provider.requests) if (role === "Reproduction Planner") expect(leaks(request)).toEqual([]);
+    expect(proveBlinding({ store, runId, report }).filter((item) => !item.pass)).toEqual([]);
+    expect(report.cleanup.verified).toBe(true);
+  });
+
+  it("runs the side tests when the Supervisor lowers a missed number to inconclusive, and keeps its whole reason", async () => {
+    const rationale = `${"The code picks the rounds another way. ".repeat(20)}End of the reason.`;
+    const { store, runId, result } = await study("honest", {
+      target: false,
+      compareSettings: true,
+      supervisorVerdict: { proposedStatus: "inconclusive", rationale },
+    });
+    const { report } = result;
+    expect(report.result.status).toBe("inconclusive");
+    expect(report.sideTests?.tests).toHaveLength(1);
+    expect(JSON.stringify(report.result)).toContain("End of the reason.");
+    // It answers before the side tests run, so it is told they follow.
+    const verdict = store.ledger.listAgents(runId).findLast((agent) => agent.role === "supervisor")!;
+    expect((verdict.task as { inputs: { sideTests?: string } }).inputs.sideTests).toMatch(/after your verdict/u);
+  });
+
+  it("runs no side test when the paper is reproduced or a reviewed case was used", async () => {
+    const near = await study("honest", { target: false, observedPercent: 31.4, compareSettings: true });
+    expect(near.result.report.sideTests).toBeNull();
+    const reviewed = await study("honest", { target: true });
+    expect(reviewed.result.report.result.status).toBe("not_reproduced");
+    expect(reviewed.result.report.sideTests).toBeNull();
+  });
+
+  it("asks for no settings in a reviewed study, whose published protocol is fixed", async () => {
+    const { provider, result } = await study("honest", { target: true });
+    expect(result.report.settings).toBeNull();
+    expect(JSON.stringify(provider.requests.map((item) => item.request))).not.toMatch(/settingChecks|reportedSpread/u);
   });
 
   it("rejects a reveal out of order at the ledger, whatever the caller", () => {

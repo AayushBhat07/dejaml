@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { paperPdf } from "../stand-ins.js";
 import { cachedChecker, checkRunnability, rankCandidates, type RunnabilityReport } from "./check.js";
-import { assessSignals, verdictOf, type Finding } from "./signals.js";
+import { assessSignals, type Finding, reportsNumbers, verdictOf } from "./signals.js";
 
 const COMMIT = "a".repeat(40);
 let work: string;
@@ -85,6 +85,16 @@ describe("up-front runnability check", () => {
     expect(await readdir(join(work, "checks"))).toEqual([]);
   });
 
+  it("sees a result printed as a number, and none in a paper that shows results only in charts", () => {
+    const says = (text: string) => reportsNumbers([{ text }]);
+    expect(says("The model reaches an accuracy of 93.4 on the test set.")).toBe(true);
+    expect(says("The coverage tells us that 96 . 4% of the sets contain the label.")).toBe(true);
+    expect(says("k-means 0.5490 0.0065 0.0123 0.1689")).toBe(true);
+    expect(says("Fold values 0.7859531772575251 0.6923076923076923 0.6337792642140468 Average")).toBe(true);
+    expect(says("Figure 3 compares the models. All were trained with Adam, learning rate 0.001, for 20 epochs.")).toBe(false);
+    expect(says("Learning by back-propagating errors. DOI 10.1038/323533a0")).toBe(false);
+  });
+
   it("takes the repository the authors call their own over one they only cite more often", () => {
     const candidate = (name: string, pages: number[]) => ({
       repositoryUrl: `https://github.com/x/${name}`,
@@ -130,9 +140,20 @@ describe("up-front runnability check", () => {
   });
 
   it("blocks a very large dataset used by the code, but only warns when the paper merely mentions it", async () => {
-    const used = await check({ "train.py": "from torchvision.datasets import ImageNet\nds = ImageNet('/data/imagenet')\n" });
+    const pdf = await paperPdf(true, undefined, " We train on ImageNet.");
+    const loader = { "train.py": "from torchvision.datasets import ImageNet\nds = ImageNet('/data/imagenet')\n" };
+    const used = await check(loader, { pdf });
     expect(used.verdict).toBe("blocked");
     expect(byId(used, "dataset")?.detail).toMatch(/ImageNet/u);
+
+    // A library with a loader for it, in a paper that never uses the dataset, may still run.
+    const cited = await paperPdf(true, undefined, " [1] ImageNet: A large-scale hierarchical image database.");
+    for (const other of [undefined, cited]) {
+      const optional = await check({ ...loader, "data/x.csv": "a\n1\n" }, other ? { pdf: other } : {});
+      expect(byId(optional, "dataset")).toMatchObject({ status: "warn", evidence: ["data/x.csv", "train.py"] });
+      expect(byId(optional, "dataset")?.detail).toMatch(/can also load ImageNet/u);
+      expect(optional.verdict).toBe("uncertain");
+    }
 
     const findings = assessSignals({
       pages: [{ pageNumber: 1, text: "Unlike prior work on ImageNet, we study tabular data." }],
@@ -161,7 +182,7 @@ describe("up-front runnability check", () => {
     // Saved predictions the repository ships in `data/imagenet/` are not the dataset; loading the dataset itself still blocks.
     const shipped = { "data/imagenet/model.json": "{}\n", "table.py": "for fn in glob(f'data/imagenet/*.json'):\n  pass\n" };
     expect(byId(await check(shipped), "dataset")?.status).not.toBe("block");
-    const both = await check({ ...shipped, "train.py": "from torchvision.datasets import ImageNet\n" });
+    const both = await check({ ...shipped, "train.py": "from torchvision.datasets import ImageNet\n" }, { pdf });
     expect(byId(both, "dataset")).toMatchObject({ status: "block", evidence: ["train.py"] });
 
     // ImageNet as the source of pretrained weights is not training on ImageNet.

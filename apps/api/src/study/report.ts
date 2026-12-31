@@ -11,7 +11,10 @@ import type { AcquiredDataset, LabImage, OfficialEdits, PreparedDependencies } f
 import type { Submission } from "./roles.js";
 import type { ControlRerun, EarlierEdits, Study, StudyConclusion } from "./state.js";
 import { publicTargetSummary } from "./targets.js";
+import { type SettingCheck, toleranceFor } from "./paper-code.js";
+import { withhold } from "./blinding-session.js";
 import type { WorkshopRecord } from "./workshop.js";
+import type { SideTests } from "./side-tests.js";
 import { type EngineerOutcome, runValues, type StatusDecision } from "./verdict.js";
 
 export type AgentSummary = {
@@ -69,6 +72,10 @@ export type MultiAgentReport = {
   adapter: { path: string; sha256: string; why: string; source: string; differences: string[] } | null;
   /** What the online workshop changed, downloaded and reached, when the study needed one (6.14). */
   workshop: WorkshopRecord | null;
+  /** The paper's settings next to the code, compared before anything ran; null when the study does not compare them (6.16). */
+  settings: SettingCheck[] | null;
+  /** Reruns with one listed difference changed each, after a result that was not reproduced; they never change it (6.16). */
+  sideTests: SideTests | null;
   policy: { outcome: string; violations: string[]; warnings: string[] } | null;
   platform: { containerPlatform: string; python: string; accelerator: string; packageIndex: string };
   labImage: LabImage | null;
@@ -106,6 +113,8 @@ export type MultiAgentReport = {
     observedValue: number | null;
     absoluteDifference: number | null;
     tolerance: number | null;
+    /** Whose tolerance it is and why, once revealed (open studies). */
+    toleranceNote: string | null;
     /**
      * The representative engineer's runs (#12): the official run, then each measured repeat. Published only
      * after the observation is locked, like `observedValue`. With one run the interval is 0.
@@ -268,6 +277,7 @@ export function buildReport(
   { decision, finalStatus, supervisor }: StudyConclusion,
   controlRerun: ControlRerun | null,
   cleanup: MultiAgentReport["cleanup"],
+  sideTests: SideTests | null = null,
 ): MultiAgentReport {
   const { runId, input, store, config, stages, target, condition, ctx, board, tape, provider } = study;
   // Before the reveal, the public report carries no paper value, tolerance, excerpt, or nonce.
@@ -364,6 +374,8 @@ export function buildReport(
         }
       : null,
     workshop: study.planOut?.workshop ?? null,
+    settings: study.planOut?.settingChecks ? (open ? study.planOut.settingChecks : withhold(study, study.planOut.settingChecks)) : null,
+    sideTests,
     policy: study.policyOut
       ? { outcome: study.policyOut.outcome, violations: study.policyOut.violations, warnings: study.policyOut.warnings }
       : null,
@@ -398,6 +410,7 @@ export function buildReport(
       observedValue: spread?.mean ?? representative?.value ?? null,
       absoluteDifference: study.revealed ? decision.absoluteDifference : null,
       tolerance: study.revealed ? study.revealed.tolerance : open ? (ctx.contract?.tolerance ?? null) : null,
+      toleranceNote: study.revealed && !target && study.paperOut?.result?.claim ? toleranceFor(study.paperOut.result.claim).note : null,
       observedValues:
         spread?.values ?? (representative?.value !== null && representative?.value !== undefined ? runValues(representative) : []),
       failedRepeats: (representative?.repeats ?? []).filter((repeat) => repeat.value === null).length,
@@ -521,11 +534,12 @@ export function studyResult(
   conclusion: StudyConclusion,
   controlRerun: ControlRerun | null,
   cleanup: MultiAgentReport["cleanup"],
+  sideTests: SideTests | null = null,
 ): MultiAgentResult {
   const { runId, ctx } = study;
   const { decision, finalStatus } = conclusion;
-  const report = buildReport(study, "public", conclusion, controlRerun, cleanup);
-  const auditReport = buildReport(study, "audit", conclusion, controlRerun, cleanup);
+  const report = buildReport(study, "public", conclusion, controlRerun, cleanup, sideTests);
+  const auditReport = buildReport(study, "audit", conclusion, controlRerun, cleanup, sideTests);
   const representative = decision.representative;
   const contract = ctx.contract;
   return {

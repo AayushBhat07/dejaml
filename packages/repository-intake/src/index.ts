@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
-import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { lstat, mkdir, mkdtemp, readdir, readlink, realpath, rm, statfs } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import {
@@ -14,10 +15,14 @@ import {
 import { isPublicAddress } from "@dejaml/net-guard";
 import { z } from "zod";
 
-export const MAX_REPOSITORY_SIZE_KB = 100_000;
-export const MAX_CHECKED_OUT_BYTES = 250 * 1024 * 1024;
+/** GitHub's own figure, which counts the whole history; the fetch takes one commit. */
+export const MAX_REPOSITORY_SIZE_KB = 1024 * 1024;
+/** Many papers keep their datasets in the repository. */
+export const MAX_CHECKED_OUT_BYTES = 1024 * 1024 * 1024;
+/** A checkout exists three times for a while: Git's copy, the files, and the agents' projection. */
+export const MIN_FREE_BYTES = 3 * MAX_CHECKED_OUT_BYTES;
 export const MAX_CHECKED_OUT_FILES = 20_000;
-export const DEFAULT_ACQUISITION_TIMEOUT_MS = 60_000;
+export const DEFAULT_ACQUISITION_TIMEOUT_MS = 300_000;
 export const ACQUISITION_DIRECTORY_PREFIX = "dejaml-repo-";
 
 /** Papers often print links without a scheme (`github.com/owner/repo`); an email or a longer host name is not one. */
@@ -71,6 +76,7 @@ export class RepositoryIntakeError extends Error {
       | "unsafe_destination"
       | "unsafe_network"
       | "unsafe_symlink"
+      | "no_disk_space"
       | "commit_unavailable",
   ) {
     super(message);
@@ -129,9 +135,46 @@ export function canonicalizeGithubRepositoryUrl(rawUrl: string): {
   };
 }
 
+/** `owner/ name` and `owner/name- rest`: a link the PDF text breaks at a space. */
+const SPLIT_AT_SPACE = /github\.com\/([A-Za-z0-9-]+)\/(?: +|([A-Za-z0-9._-]*-) +)([A-Za-z0-9][A-Za-z0-9._-]*)/iu;
+
+/**
+ * Every repository the paper links: first from its clickable links, then from
+ * its text. A name put together across a space is `unconfirmed`, because the
+ * next word may be ordinary text; `confirmRepositories` checks those.
+ */
 export function discoverGithubRepositories(document: PaperDocument): RepositoryCandidate[] {
   const candidates = new Map<string, RepositoryCandidate>();
+  const add = (pageNumber: number, link: string, unconfirmed: boolean): void => {
+    const found = trimUrlPunctuation(link);
+    const rawUrl = /^https?:/iu.test(found) ? found : `https://${found}`;
+    try {
+      const canonical = canonicalizeGithubRepositoryUrl(rawUrl);
+      // A name that ends in a hyphen was probably cut there.
+      const unsure = unconfirmed || canonical.name.endsWith("-");
+      const key = canonical.repositoryUrl.toLowerCase();
+      const current = candidates.get(key);
+      if (current) {
+        if (!unsure) delete current.unconfirmed;
+        if (!current.occurrences.some((item) => item.pageNumber === pageNumber && item.rawUrl === rawUrl)) {
+          current.occurrences.push({ pageNumber, rawUrl });
+        }
+        return;
+      }
+      candidates.set(
+        key,
+        RepositoryCandidateSchema.parse({
+          ...canonical,
+          occurrences: [{ pageNumber, rawUrl }],
+          ...(unsure ? { unconfirmed: true } : {}),
+        }),
+      );
+    } catch (error) {
+      if (!(error instanceof RepositoryIntakeError)) throw error;
+    }
+  };
 
+  for (const page of document.pages) for (const link of page.links ?? []) add(page.pageNumber, link, false);
   for (const page of document.pages) {
     // A link broken after its scheme, after the owner, or at a hyphen is one link.
     const text = page.text
@@ -139,34 +182,36 @@ export function discoverGithubRepositories(document: PaperDocument): RepositoryC
       .replace(/(github\.com\/[A-Za-z0-9-]+\/)[ \t]*\r?\n[ \t]*(?=[A-Za-z0-9])/giu, "$1")
       .replace(/(github\.com\/[^\s]*-)[ \t]*\r?\n[ \t]*(?=[A-Za-z0-9])/giu, "$1");
     for (const match of text.matchAll(GITHUB_LINK_PATTERN)) {
-      const found = trimUrlPunctuation(match[0]);
-      const rawUrl = /^https?:/iu.test(found) ? found : `https://${found}`;
-      try {
-        const canonical = canonicalizeGithubRepositoryUrl(rawUrl);
-        const key = canonical.repositoryUrl.toLowerCase();
-        const current = candidates.get(key);
-        if (current) {
-          if (!current.occurrences.some((item) => item.pageNumber === page.pageNumber && item.rawUrl === rawUrl)) {
-            current.occurrences.push({ pageNumber: page.pageNumber, rawUrl });
-          }
-          continue;
-        }
-        candidates.set(
-          key,
-          RepositoryCandidateSchema.parse({
-            ...canonical,
-            occurrences: [{ pageNumber: page.pageNumber, rawUrl }],
-          }),
-        );
-      } catch (error) {
-        if (!(error instanceof RepositoryIntakeError)) {
-          throw error;
-        }
-      }
+      add(page.pageNumber, match[0], false);
+      const split = SPLIT_AT_SPACE.exec(text.slice(match.index, match.index + match[0].length + 120));
+      if (split && match.index + split.index + split[0].length > match.index + match[0].length)
+        add(page.pageNumber, `https://github.com/${split[1]}/${split[2] ?? ""}${split[3]}`, true);
     }
   }
 
   return [...candidates.values()];
+}
+
+/** Drops every `unconfirmed` candidate that GitHub does not show as a public repository. */
+export async function confirmRepositories(
+  candidates: readonly RepositoryCandidate[],
+  options: { fetch?: typeof fetch; signal?: AbortSignal } = {},
+): Promise<RepositoryCandidate[]> {
+  const request = options.fetch ?? fetch;
+  const checked = await Promise.all(
+    candidates.map(async (candidate) => {
+      if (!candidate.unconfirmed) return [candidate];
+      const timeout = AbortSignal.timeout(10_000);
+      const response = await request(candidate.repositoryUrl, {
+        method: "HEAD",
+        redirect: "manual",
+        signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
+      }).catch(() => null);
+      const { unconfirmed: _unconfirmed, ...confirmed } = candidate;
+      return response?.status === 200 ? [confirmed] : [];
+    }),
+  );
+  return checked.flat();
 }
 
 type CommandResult = { stdout: string; stderr: string };
@@ -304,6 +349,21 @@ async function directorySize(root: string): Promise<{ bytes: number; files: numb
   return { bytes, files };
 }
 
+async function hashFile(path: string): Promise<{ bytes: number; sha256: string }> {
+  const hash = createHash("sha256");
+  let bytes = 0;
+  for await (const chunk of createReadStream(path) as AsyncIterable<Buffer>) {
+    hash.update(chunk);
+    bytes += chunk.length;
+  }
+  return { bytes, sha256: hash.digest("hex") };
+}
+
+async function availableBytes(path: string): Promise<number> {
+  const stats = await statfs(path);
+  return stats.bavail * stats.bsize;
+}
+
 /** Hashes every checked-out file without following symlinks. */
 export async function buildRepositoryManifest(root: string): Promise<{ entries: ManifestEntry[]; bytes: number; sha256: string }> {
   const entries: ManifestEntry[] = [];
@@ -323,9 +383,9 @@ export async function buildRepositoryManifest(root: string): Promise<{ entries: 
       } else if (entry.isSymbolicLink()) {
         entries.push({ path: relativePath, bytes: 0, sha256: null, symlinkTarget: (await readlink(path)).slice(0, 500) });
       } else if (entry.isFile()) {
-        const content = await readFile(path);
-        bytes += content.length;
-        entries.push({ path: relativePath, bytes: content.length, sha256: createHash("sha256").update(content).digest("hex") });
+        const file = await hashFile(path);
+        bytes += file.bytes;
+        entries.push({ path: relativePath, ...file });
       }
       if (bytes > MAX_CHECKED_OUT_BYTES || entries.length > MAX_CHECKED_OUT_FILES) {
         throw new RepositoryIntakeError("checked-out repository exceeds local inspection limits", "checkout_too_large");
@@ -389,6 +449,7 @@ export async function acquireGithubRepository(
     runGit?: RunGit;
     now?: () => Date;
     resolveHost?: (host: string) => Promise<string[]>;
+    freeBytes?: (path: string) => Promise<number>;
   } = {},
 ): Promise<RepositoryReceipt> {
   const canonical = canonicalizeGithubRepositoryUrl(input.repositoryUrl);
@@ -456,6 +517,13 @@ export async function acquireGithubRepository(
   await assertPublicGithub(dependencies.resolveHost ?? (async (host) => (await lookup(host, { all: true })).map((item) => item.address)));
 
   const root = await checkedRoot(input.destinationRoot);
+  const free = await (dependencies.freeBytes ?? availableBytes)(root);
+  if (free < MIN_FREE_BYTES) {
+    throw new RepositoryIntakeError(
+      `this server has ${(free / 1024 ** 3).toFixed(1)} GB of free disk space and needs ${MIN_FREE_BYTES / 1024 ** 3} GB to fetch a repository`,
+      "no_disk_space",
+    );
+  }
   const destination = await mkdtemp(join(root, ACQUISITION_DIRECTORY_PREFIX));
   const watcher = new AbortController();
   const onAbort = () => watcher.abort();

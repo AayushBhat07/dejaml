@@ -9,6 +9,7 @@ import {
   acquireGithubRepository,
   canonicalizeGithubRepositoryUrl,
   cleanupAcquiredRepository,
+  confirmRepositories,
   discoverGithubRepositories,
   MAX_REPOSITORY_SIZE_KB,
   RepositoryIntakeError,
@@ -107,6 +108,34 @@ describe("GitHub repository discovery", () => {
       "https://github.com/a/b",
       "https://github.com/c/d-e",
     ]);
+  });
+
+  it("takes a split link from the clickable link, and from the text once GitHub confirms it", async () => {
+    // As extracted from arXiv 2206.11562.
+    const text =
+      "Code: https: //github.com/NoSleepDeveloper/ Geometric-Calibrator . See github.com/x/ for details, github.com/c/LTSF- Linear";
+    const document = paperWithPages([text]);
+    const guessed = discoverGithubRepositories(document);
+    expect(guessed.map((item) => [item.name, item.unconfirmed])).toEqual([
+      ["Geometric-Calibrator", true],
+      ["for", true],
+      ["LTSF-", true],
+      ["LTSF-Linear", true],
+    ]);
+    const asked: string[] = [];
+    const confirmed = await confirmRepositories(guessed, {
+      fetch: (async (url: string) => {
+        asked.push(url);
+        return new Response(null, { status: /Calibrator|Linear/u.test(url) ? 200 : 404 });
+      }) as typeof fetch,
+    });
+    expect(asked).toHaveLength(4);
+    expect(confirmed.map((item) => item.name)).toEqual(["Geometric-Calibrator", "LTSF-Linear"]);
+    expect(confirmed[0]).not.toHaveProperty("unconfirmed");
+
+    document.pages[0]!.links = ["https://github.com/NoSleepDeveloper/Geometric-Calibrator"];
+    expect(discoverGithubRepositories(document)[0]).toMatchObject({ name: "Geometric-Calibrator" });
+    expect(discoverGithubRepositories(document)[0]).not.toHaveProperty("unconfirmed");
   });
 
   it("rejects credentials, lookalike hosts, and non-repository GitHub paths", () => {
@@ -338,6 +367,25 @@ describe("GitHub repository acquisition", () => {
       ),
     ).rejects.toMatchObject<Partial<RepositoryIntakeError>>({ code: "repository_too_large" });
 
+    expect(runGit).not.toHaveBeenCalled();
+  });
+
+  it("says so when the disk is too full, before fetching anything", async () => {
+    const runGit = vi.fn();
+    await expect(
+      acquireGithubRepository(
+        {
+          repositoryUrl: "https://github.com/mtesha/tdl-vs-ml-urbanlandcover",
+          destinationRoot: await tempRoot("dejaml-acquisition-disk-test-"),
+        },
+        {
+          fetch: (async () => githubResponse()) as typeof fetch,
+          runGit,
+          resolveHost: async () => ["140.82.112.3"],
+          freeBytes: async () => 1024 ** 3,
+        },
+      ),
+    ).rejects.toMatchObject({ code: "no_disk_space", message: expect.stringContaining("1.0 GB of free disk space and needs 3 GB") });
     expect(runGit).not.toHaveBeenCalled();
   });
 

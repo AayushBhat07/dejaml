@@ -18,6 +18,21 @@ in [docs/phases/](docs/phases/).
   links to it.
 - Start a study from an arXiv link, a past studies page (`/studies`, on by default
   only on a loopback server), and an optional browser notification when a study ends.
+- First ten gaps from the test on unseen papers (#41): a rejected repair gets one
+  more visit to the workshop, settings are no longer hidden with the result,
+  split repository links and repositories up to 1 GiB work, another source is
+  tried when a dataset download fails, and papers with results only in charts
+  get a warning. A paper that averages several runs is judged by one fixed rule.
+- Side tests for open papers that were not reproduced: up to three offline reruns,
+  each with one listed difference switched to what the paper says, shown beside the
+  unchanged result.
+- Paper compared with its code, for papers without a reviewed case: settings the
+  paper states are matched to lines of code before the run, and differences are
+  shown with the result. The tolerance is the paper's own ± when it prints one;
+  scores with no fixed scale and small error rates otherwise get ±5% of the
+  paper's value.
+- Blinding checks of a rejected study, or of one with no claim to test, say "not
+  reached" instead of failed.
 - Start page under the upload form: how a study works, real results beside
   the papers' own, which papers work, what happens to an upload, common questions, a
   footer, and privacy, terms and page-not-found pages.

@@ -115,6 +115,11 @@ export function sealedContainerArgs(
     "no-new-privileges",
     "--cpus",
     String(spec.resources.cpus),
+    // Maths libraries count the host's CPUs, not the container's, and slow down badly with too many threads.
+    ...["OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"].flatMap((name) => [
+      "--env",
+      `${name}=${Math.max(1, Math.floor(spec.resources.cpus))}`,
+    ]),
     "--memory",
     `${spec.resources.memoryMb}m`,
     "--memory-swap",

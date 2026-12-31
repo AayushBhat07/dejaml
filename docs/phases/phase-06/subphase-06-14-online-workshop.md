@@ -26,7 +26,8 @@ _Partially reproduced_ after a repair.
 ## How it works
 
 1. **The ordinary route runs first.** The workshop opens only if that stops before anything was measured, for a
-   paper without a reviewed case, in the ordinary blind condition, and only once per study. Research studies and
+   paper without a reviewed case, in the ordinary blind condition, and only once per study
+   (6.17 adds one return to it when the offline run is not accepted). Research studies and
    reviewed cases never use it.
 2. **Workshop (online).** One agent works in a throwaway sandbox. It is not told the paper's value and has no paper
    tools. `workshop_run` runs a script; `workshop_trial` runs the final command as the lab will: no network, data
@@ -47,6 +48,7 @@ _Partially reproduced_ after a repair.
 | File paths, where data is read from | The dataset, a subset, or the split |
 | Calls to renamed or removed library functions | The metric |
 | GPU-only code moved to the CPU | Epochs, repeats, seeds, model settings |
+| A seed flag that keeps the script's own seed as its default (6.17) | Choosing or comparing seeds |
 | Saving the metric to a file | A downloaded trained model or saved result, when the claim is about training |
 
 Enforced by code: every changed code or text file is declared; the paper's own data files are untouched; the diff
@@ -58,7 +60,7 @@ about the paper.
 ## Sites
 
 PyPI, the PyTorch wheel index, UCI, Zenodo, OpenML, Figshare, the PyTorch dataset mirror, the CIFAR page at
-Toronto and timeseriesclassification.com. An operator can add exact names (`DEJAML_WORKSHOP_ALLOWED_HOSTS`). GitHub
+Toronto, the LIBSVM collection, StatLib and timeseriesclassification.com. An operator can add exact names (`DEJAML_WORKSHOP_ALLOWED_HOSTS`). GitHub
 and Hugging Face are left out because they can hold saved results or finished models. Every connection, allowed or
 refused, is in the report.
 

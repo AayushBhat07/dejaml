@@ -185,6 +185,20 @@ An open paper that the ordinary route cannot run gets one repair in a throwaway 
 
 See `docs/phases/phase-06/subphase-06-14-online-workshop.md`.
 
+### 6.16 Paper compared with its code — `IN PROGRESS`
+
+For an open paper, the settings the paper states are compared with the pinned code before anything runs, with a quote and a line for each. A difference caps the verdict at partially reproduced and is named next to the result. The tolerance is the paper's own ± when it prints one. After a result that was not reproduced, up to three offline side tests each switch one listed difference to what the paper says; they never change the result.
+
+See `docs/phases/phase-06/subphase-06-16-paper-code-check.md`.
+
+### 6.17 Gaps found by the first-go test — `IN PROGRESS`
+
+Ten unseen papers were run once each and four gave a number. This fixes the first ten of the gaps in issue #41: one return
+to the workshop, settings hidden by mistake, optional large datasets, split repository links, the repository size limit, the
+paper's facts for the repair agent, other sources for a dataset, a warning for results shown only in charts, averages over
+several seeds, and slow first trials.
+See `docs/phases/phase-06/subphase-06-17-first-go-gaps.md`.
+
 ### 6.18 App polish — `DONE`
 
 A study can start from an arXiv link, past studies have their own page, and the browser can notify someone when their study ends.

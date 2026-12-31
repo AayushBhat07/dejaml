@@ -144,6 +144,38 @@ export type ReportSummary = {
   runs?: RunSpreadSummary | null;
   /** What the online workshop changed, when the study needed one (6.14). */
   workshop?: WorkshopSummary | null;
+  /** The paper's settings next to the code; null when the study did not compare them (6.16). */
+  settings?: SettingSummary[] | null;
+  /** Whose tolerance was used and why, once revealed. */
+  toleranceNote?: string | null;
+  /** Reruns with one listed difference changed each, after a result that was not reproduced (6.16). */
+  sideTests?: SideTestsSummary | null;
+};
+
+export type SideTestsSummary = {
+  tests: Array<{
+    id: string;
+    statement: string;
+    why: string;
+    value: number | null;
+    withinTolerance: boolean | null;
+    problem: string | null;
+    /** What was changed, as removed and added lines. */
+    change: string;
+  }>;
+  untested: string[];
+  skipped: string | null;
+};
+
+export type SettingSummary = {
+  id: string;
+  statement: string;
+  page: number | null;
+  status: "matches" | "differs" | "not_found";
+  path: string | null;
+  line: number | null;
+  excerpt: string | null;
+  note: string;
 };
 
 export type CostTime = {
@@ -163,6 +195,14 @@ export type WorkshopSummary = {
   reasons: string[];
   summary: string | null;
   changes: Array<{ path: string; kind: string; what: string; why: string }>;
+  dataSources?: Array<{
+    name: string;
+    source: string;
+    sameAsPaper: boolean;
+    shape: string;
+    paperShape: string | null;
+    shapeMatches: boolean | null;
+  }>;
   diff: string;
   scripts?: Array<{ purpose: string; exitCode: number | null; script: string }>;
   modelFiles: string[];
@@ -170,6 +210,8 @@ export type WorkshopSummary = {
   dataFiles: number;
   dataBytes: number;
   sites: Array<{ host: string; allowed: boolean; bytesDown: number }>;
+  /** The first repair, when its offline run was not accepted and the workshop opened again. */
+  earlier?: { reason: string; measured: number[]; summary: string | null; diff: string } | null;
 };
 
 /** A zip with the code, data, packages and command of a measured study. */
@@ -296,6 +338,9 @@ export function summarizeReport(raw: unknown): ReportSummary | null {
     runs: runsFrom(result),
     workshop: workshopFrom(record(study.workshop)),
     rewrittenCode: [...new Set(engineers.flatMap((engineer) => texts(record(engineer.review).rewrittenCode)))],
+    settings: settingsFrom(study.settings),
+    sideTests: revealed ? sideTestsFrom(study.sideTests) : null,
+    toleranceNote: revealed ? text(result.toleranceNote) : null,
     reviews: engineers.flatMap((engineer) => {
       const review = record(engineer.review);
       if (typeof review.verdict !== "string") return [];
@@ -327,11 +372,55 @@ function costTimeFrom(study: Record<string, unknown>): CostTime | null {
   };
 }
 
+function settingsFrom(settings: unknown): SettingSummary[] | null {
+  if (!Array.isArray(settings) || settings.length === 0) return null;
+  return settings.map(record).map((item) => ({
+    id: String(item.id ?? ""),
+    statement: String(item.statement ?? ""),
+    page: num(item.page),
+    status: item.status === "matches" || item.status === "differs" ? item.status : "not_found",
+    path: text(item.path),
+    line: num(item.line),
+    excerpt: text(item.excerpt),
+    note: String(item.note ?? ""),
+  }));
+}
+
+function sideTestsFrom(value: unknown): SideTestsSummary | null {
+  const sideTests = record(value);
+  if (!Array.isArray(sideTests.tests)) return null;
+  const lines = (sign: string, content: unknown): string =>
+    (text(content) ?? "")
+      .split("\n")
+      .map((line) => `${sign} ${line}`)
+      .join("\n");
+  return {
+    tests: sideTests.tests.map(record).map((item) => ({
+      id: String(item.id ?? ""),
+      statement: String(item.statement ?? ""),
+      why: String(item.why ?? ""),
+      value: num(item.value),
+      withinTolerance: bool(item.withinTolerance),
+      problem: text(item.problem),
+      change: [
+        ...(Array.isArray(item.edits) ? item.edits.map(record) : []).map(
+          (edit) => `${String(edit.path)}\n${lines("-", edit.find)}\n${lines("+", edit.replace)}`,
+        ),
+        ...(Array.isArray(item.argv) ? [`command: ${texts(item.argv).join(" ")}`] : []),
+      ].join("\n"),
+    })),
+    untested: texts(sideTests.untested),
+    skipped: text(sideTests.skipped),
+  };
+}
+
 function workshopFrom(workshop: Record<string, unknown>): WorkshopSummary | null {
   const outcome = text(workshop.outcome);
   if (!outcome) return null;
   const list = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.map(record) : []);
   const data = record(workshop.data);
+  const earlier = record(workshop.earlier);
+  const first = record(earlier.record);
   return {
     outcome,
     reasons: texts(workshop.reasons),
@@ -341,6 +430,14 @@ function workshopFrom(workshop: Record<string, unknown>): WorkshopSummary | null
       kind: String(item.kind ?? ""),
       what: String(item.what ?? ""),
       why: String(item.why ?? ""),
+    })),
+    dataSources: list(workshop.dataSources).map((item) => ({
+      name: String(item.name ?? ""),
+      source: String(item.source ?? ""),
+      sameAsPaper: item.sameAsPaper === true,
+      shape: String(item.shape ?? ""),
+      paperShape: text(item.paperShape),
+      shapeMatches: typeof item.shapeMatches === "boolean" ? item.shapeMatches : null,
     })),
     diff: text(workshop.diff) ?? "",
     scripts: list(workshop.scripts).map((item) => ({
@@ -357,6 +454,14 @@ function workshopFrom(workshop: Record<string, unknown>): WorkshopSummary | null
       allowed: item.allowed === true,
       bytesDown: num(item.bytesDown) ?? 0,
     })),
+    earlier: text(earlier.reason)
+      ? {
+          reason: text(earlier.reason)!,
+          measured: (Array.isArray(earlier.measured) ? earlier.measured : []).map(num).filter((value): value is number => value !== null),
+          summary: text(first.summary),
+          diff: text(first.diff) ?? "",
+        }
+      : null,
   };
 }
 

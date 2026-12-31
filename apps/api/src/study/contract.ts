@@ -101,6 +101,24 @@ function normalizeText(text: string): string {
     .trim();
 }
 
+/** Why a quote is not on its page, or does not contain the number it must; null when it is fine. */
+export function quoteProblem(
+  quote: { page: number; excerpt: string },
+  pages: ReadonlyArray<{ pageNumber: number; text: string }>,
+  value?: number,
+): string | null {
+  const page = pages.find((item) => item.pageNumber === quote.page);
+  if (!page) return `it cites page ${quote.page}, which the paper does not have`;
+  const excerpt = normalizeText(quote.excerpt);
+  if (!normalizeText(page.text).includes(excerpt)) return `the excerpt is not on page ${quote.page} verbatim`;
+  return value === undefined || numbersIn(excerpt).includes(value) ? null : `the excerpt does not contain ${value}`;
+}
+
+/** Numbers in normalized text. */
+function numbersIn(text: string): number[] {
+  return (text.match(/-?\d+(?:\.\d+)?/gu) ?? []).map(Number);
+}
+
 /** The claim's excerpt must be copied from its page and contain the reported value as a number. */
 export function checkExcerpt(
   claim: Pick<PaperClaim, "page" | "excerpt" | "reportedValue">,
@@ -110,8 +128,7 @@ export function checkExcerpt(
   if (!page) return `the claim cites page ${claim.page}, which the paper does not have`;
   const excerpt = normalizeText(claim.excerpt);
   if (!normalizeText(page.text).includes(excerpt)) return `the claim's excerpt is not on page ${claim.page} verbatim`;
-  const numbers = excerpt.match(/-?\d+(?:\.\d+)?/gu) ?? [];
-  if (!numbers.some((item) => Number(item) === claim.reportedValue)) return "the claim's excerpt does not contain the reported value";
+  if (!numbersIn(excerpt).includes(claim.reportedValue)) return "the claim's excerpt does not contain the reported value";
   return null;
 }
 

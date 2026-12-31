@@ -34,6 +34,16 @@ function normalizePageText(parts: string[]): string {
   return parts.join(" ").replace(/\s+/g, " ").trim();
 }
 
+/** The http(s) targets of a page's clickable links, once each. A damaged annotation never fails the paper. */
+async function pageLinks(page: { getAnnotations(): Promise<unknown[]> }): Promise<string[]> {
+  const annotations = await page.getAnnotations().catch(() => []);
+  const links = annotations.flatMap((item) => {
+    const { url } = item as { url?: unknown };
+    return typeof url === "string" && /^https?:\/\//iu.test(url) && url.length <= 2_000 ? [url] : [];
+  });
+  return [...new Set(links)].slice(0, 500);
+}
+
 export async function ingestPdf(input: { fileName: string; data: Uint8Array }): Promise<PaperDocument> {
   if (!hasPdfMagic(input.data)) {
     throw new PaperIntakeError("file does not have a valid PDF header", "invalid_pdf");
@@ -75,7 +85,8 @@ export async function ingestPdf(input: { fileName: string; data: Uint8Array }): 
       if (totalTextChars > MAX_TOTAL_TEXT_CHARS) {
         throw new PaperIntakeError("PDF exceeds the total extracted text limit", "text_too_large");
       }
-      pages.push({ pageNumber, text, charCount: text.length });
+      const links = await pageLinks(page);
+      pages.push({ pageNumber, text, charCount: text.length, ...(links.length ? { links } : {}) });
       page.cleanup();
     }
 
