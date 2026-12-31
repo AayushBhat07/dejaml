@@ -9,6 +9,13 @@ in [docs/phases/](docs/phases/).
 
 ### Added
 
+- Side tests for open papers that were not reproduced: up to three offline reruns,
+  each with one listed difference switched to what the paper says, shown beside the
+  unchanged result.
+- Paper compared with its code, for papers without a reviewed case: settings the
+  paper states are matched to lines of code before the run, and differences are
+  shown with the result. The tolerance is the paper's own ± when it prints one;
+  scores with no fixed scale otherwise get ±5% of the paper's value.
 - Start page under the upload form: how a study works, real results beside
   the papers' own, which papers work, what happens to an upload, common questions, a
   footer, and privacy, terms and page-not-found pages.

@@ -14,11 +14,20 @@ import type { EngineerRecord, Study } from "./state.js";
 import type { OfficialRun } from "./verdict.js";
 
 /** A fresh lab on the execution projection, registered under the agent (or control) id that will use it. */
-export async function createStudyLab(study: Study, agentId: string, label: string, labImage: LabImage): Promise<EngineerLab> {
+export async function createStudyLab(
+  study: Study,
+  agentId: string,
+  label: string,
+  labImage: LabImage,
+  repositoryDir?: string,
+): Promise<EngineerLab> {
   const { runId, deps, config, ctx } = study;
   // The lab mounts the execution projection: code and data unchanged, saved notebook outputs removed.
   const inputs: Array<{ hostPath: string; containerPath: string }> = [
-    { hostPath: ctx.repaired?.repositoryDir ?? ctx.projection?.dir ?? ctx.repository!.dir, containerPath: LAB_LAYOUT.repoDir },
+    {
+      hostPath: repositoryDir ?? ctx.repaired?.repositoryDir ?? ctx.projection?.dir ?? ctx.repository!.dir,
+      containerPath: LAB_LAYOUT.repoDir,
+    },
   ];
   if (ctx.repaired) {
     inputs.push({ hostPath: ctx.repaired.environmentDir, containerPath: LAB_LAYOUT.environmentDir });

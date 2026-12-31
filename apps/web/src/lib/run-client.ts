@@ -126,6 +126,38 @@ export type ReportSummary = {
   runs?: RunSpreadSummary | null;
   /** What the online workshop changed, when the study needed one (6.14). */
   workshop?: WorkshopSummary | null;
+  /** The paper's settings next to the code; null when the study did not compare them (6.16). */
+  settings?: SettingSummary[] | null;
+  /** Whose tolerance was used and why, once revealed. */
+  toleranceNote?: string | null;
+  /** Reruns with one listed difference changed each, after a result that was not reproduced (6.16). */
+  sideTests?: SideTestsSummary | null;
+};
+
+export type SideTestsSummary = {
+  tests: Array<{
+    id: string;
+    statement: string;
+    why: string;
+    value: number | null;
+    withinTolerance: boolean | null;
+    problem: string | null;
+    /** What was changed, as removed and added lines. */
+    change: string;
+  }>;
+  untested: string[];
+  skipped: string | null;
+};
+
+export type SettingSummary = {
+  id: string;
+  statement: string;
+  page: number | null;
+  status: "matches" | "differs" | "not_found";
+  path: string | null;
+  line: number | null;
+  excerpt: string | null;
+  note: string;
 };
 
 export type CostTime = {
@@ -269,6 +301,9 @@ export function summarizeReport(raw: unknown): ReportSummary | null {
     runs: runsFrom(result),
     workshop: workshopFrom(record(study.workshop)),
     rewrittenCode: [...new Set(engineers.flatMap((engineer) => texts(record(engineer.review).rewrittenCode)))],
+    settings: settingsFrom(study.settings),
+    sideTests: revealed ? sideTestsFrom(study.sideTests) : null,
+    toleranceNote: revealed ? text(result.toleranceNote) : null,
     reviews: engineers.flatMap((engineer) => {
       const review = record(engineer.review);
       if (typeof review.verdict !== "string") return [];
@@ -297,6 +332,48 @@ function costTimeFrom(study: Record<string, unknown>): CostTime | null {
     inputTokens: num(usage.inputTokens) ?? 0,
     outputTokens: num(usage.outputTokens) ?? 0,
     modelCalls: num(usage.providerAttempts) ?? 0,
+  };
+}
+
+function settingsFrom(settings: unknown): SettingSummary[] | null {
+  if (!Array.isArray(settings) || settings.length === 0) return null;
+  return settings.map(record).map((item) => ({
+    id: String(item.id ?? ""),
+    statement: String(item.statement ?? ""),
+    page: num(item.page),
+    status: item.status === "matches" || item.status === "differs" ? item.status : "not_found",
+    path: text(item.path),
+    line: num(item.line),
+    excerpt: text(item.excerpt),
+    note: String(item.note ?? ""),
+  }));
+}
+
+function sideTestsFrom(value: unknown): SideTestsSummary | null {
+  const sideTests = record(value);
+  if (!Array.isArray(sideTests.tests)) return null;
+  const lines = (sign: string, content: unknown): string =>
+    (text(content) ?? "")
+      .split("\n")
+      .map((line) => `${sign} ${line}`)
+      .join("\n");
+  return {
+    tests: sideTests.tests.map(record).map((item) => ({
+      id: String(item.id ?? ""),
+      statement: String(item.statement ?? ""),
+      why: String(item.why ?? ""),
+      value: num(item.value),
+      withinTolerance: bool(item.withinTolerance),
+      problem: text(item.problem),
+      change: [
+        ...(Array.isArray(item.edits) ? item.edits.map(record) : []).map(
+          (edit) => `${String(edit.path)}\n${lines("-", edit.find)}\n${lines("+", edit.replace)}`,
+        ),
+        ...(Array.isArray(item.argv) ? [`command: ${texts(item.argv).join(" ")}`] : []),
+      ].join("\n"),
+    })),
+    untested: texts(sideTests.untested),
+    skipped: text(sideTests.skipped),
   };
 }
 

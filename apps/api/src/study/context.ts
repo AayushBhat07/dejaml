@@ -242,6 +242,8 @@ export type LaunchOptions<T> = {
   idSalt?: string | number;
   /** Launches the Planner as the online workshop's repair agent, with that role's tools and limits (6.14). */
   workshop?: Pick<WorkshopPort, "maxInputTokens" | "maxMinutes">;
+  /** Launches the Planner to write side tests, with repository tools only and no board, which holds the result by then (6.16). */
+  sideTests?: boolean;
 };
 
 export type StudyContext = {

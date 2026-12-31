@@ -309,6 +309,23 @@ export function workshopTools(ctx: StudyContext): ToolDefinition[] {
           if (problem) throw new ToolDenied(problem);
         }
         live.trial = null;
+        const check = async () => {
+          const adapter = script.adapter ? await live.session.readAdapter(script.adapter) : null;
+          const inspection = await live.session.inspect(DIFF_CAP);
+          const problems = [
+            ...repairProblems(inspection),
+            ...(script.adapter && adapter === null ? ["the wrapper must be a text file of at most 16 KB"] : []),
+            ...(adapter && riggedAdapter(adapter) ? ["the wrapper states or tests against an expected result"] : []),
+          ];
+          return { adapter, inspection, problems };
+        };
+        // A full run can take many minutes, so what would be refused after it is refused before it.
+        const before = await check();
+        if (before.problems.length) {
+          const summary = "Offline trial not started: the changes cannot be accepted yet";
+          ctx.event("workshop_trial", "warning", summary, { exitCode: null, durationMs: 0, metricRead: false, accepted: false });
+          return failed(summary, { mustFix: before.problems, canFinish: false }, { exitCode: null, metricRead: false, accepted: false });
+        }
         live.trials += 1;
         const args = [script.argument, ...input.args];
         const trial = await live.session.trial({ args, timeoutSeconds: ctx.config.commandTimeoutSeconds, signal: context.signal });
@@ -325,13 +342,7 @@ export function workshopTools(ctx: StudyContext): ToolDefinition[] {
         };
         let accepted = false;
         if (worked) {
-          const adapter = script.adapter ? await live.session.readAdapter(script.adapter) : null;
-          const inspection = await live.session.inspect(DIFF_CAP);
-          const problems = [
-            ...repairProblems(inspection),
-            ...(script.adapter && adapter === null ? ["the wrapper must be a text file of at most 16 KB"] : []),
-            ...(adapter && riggedAdapter(adapter) ? ["the wrapper states or tests against an expected result"] : []),
-          ];
+          const { adapter, inspection, problems } = await check();
           view.changedFiles = inspection.repository.changes.slice(0, 60).map((item) => `${item.change} ${item.path} (${item.bytes} bytes)`);
           view.dataFiles = inspection.data.files.slice(0, 40).map((item) => `${item.path} (${item.bytes} bytes)`);
           view.mustFix = problems;

@@ -24,6 +24,7 @@ import {
 } from "./context.js";
 import type { PaperClaimResult, Plan, RepositoryMapping, Review } from "./roles.js";
 import type { ClaimTarget } from "./targets.js";
+import type { SettingCheck } from "./paper-code.js";
 import type { WorkshopPort, WorkshopRecord } from "./workshop.js";
 import type { EngineerOutcome, StatusDecision } from "./verdict.js";
 
@@ -137,6 +138,8 @@ export type PlanStageOutput = {
   reconcileErrors: string[];
   /** Present when the plan came from the online workshop. */
   workshop?: WorkshopRecord;
+  /** Open studies: each setting the paper states next to what the code does (6.16). Fixed before anything runs. */
+  settingChecks?: SettingCheck[];
 };
 
 export type PolicyStageOutput = {

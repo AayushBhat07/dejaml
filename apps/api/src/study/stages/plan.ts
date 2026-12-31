@@ -6,10 +6,21 @@ import { executionClaim, executionContract, riggedAdapter, statesExpectation } f
 import { LAB_LAYOUT } from "../context.js";
 import { reconcile, reviewPolicy } from "../contract.js";
 import { canReplan, replan, replanGuidance } from "../replan.js";
+import {
+  comparesCode,
+  missingChecks,
+  type OpenPlan,
+  OpenPlanSchema,
+  paperSettings,
+  type SettingCheck,
+  toleranceFor,
+  verifyChecks,
+} from "../paper-code.js";
 import { type Plan, PlanSchema } from "../roles.js";
 import { runStage } from "../stage-runner.js";
 import type { PlanStageOutput, PolicyStageOutput, Study } from "../state.js";
 import { inWorkshop, planInWorkshop, postRepair, repairView } from "./workshop.js";
+import { resolveInside } from "../tools.js";
 import { claimMismatch, plannerTarget } from "../targets.js";
 
 /** The lab's folders as absolute paths, so a plan never has to do relative-path arithmetic. */
@@ -40,7 +51,12 @@ export async function makePlan(study: Study): Promise<"approved" | "replan" | "s
   }
   const workshop = inWorkshop(study);
   study.planOut = await runStage<PlanStageOutput>(study, "reconciling", async () => {
-    if (workshop) return planInWorkshop(study);
+    if (workshop) {
+      // The comparison is with the authors' code, so the one made before the repair stands.
+      const settingChecks = study.planOut?.settingChecks;
+      return { ...(await planInWorkshop(study)), ...(settingChecks ? { settingChecks } : {}) };
+    }
+    const settings = claim && comparesCode(study) ? withhold(study, paperSettings(claim)) : [];
     const handle = await launch(study, "reproduction_planner", {
       stage: "reconciling",
       label: "planner",
@@ -48,6 +64,7 @@ export async function makePlan(study: Study): Promise<"approved" | "replan" | "s
       inputs: {
         // The execution claim only: what to measure, never what the paper measured.
         claim: claim ? executionClaim(claim, sealedView(study)) : null,
+        ...(settings.length ? { resultKind: "open", paperSettings: settings } : {}),
         repository,
         lab: {
           platform: config.platform.containerPlatform,
@@ -65,10 +82,24 @@ export async function makePlan(study: Study): Promise<"approved" | "replan" | "s
         previousRounds: replanGuidance(study),
         ...(target ? { reviewedTarget: plannerTarget(target, { runAs: study.planRevision }) } : {}),
       },
-      schema: PlanSchema,
+      schema: settings.length
+        ? OpenPlanSchema.superRefine((plan, issues) => {
+            for (const message of missingChecks(settings, plan.settingChecks))
+              issues.addIssue({ code: "custom", path: ["settingChecks"], message });
+          })
+        : PlanSchema,
     });
     const outcome = await handle.done;
     const proposed = outcome.status === "completed" ? (outcome.result ?? null) : null;
+    let settingChecks: SettingCheck[] = [];
+    if (settings.length && ctx.projection) {
+      const root = ctx.projection.dir;
+      settingChecks = await verifyChecks(claim!, (proposed as OpenPlan | null)?.settingChecks ?? [], (path) => resolveInside(root, path));
+      const differs = settingChecks.filter((item) => item.status === "differs").length;
+      event("settings_compared", "completed", `Compared ${settingChecks.length} settings with the code: ${differs} differ`, {
+        checks: withhold(study, settingChecks),
+      });
+    }
     let contract: ClaimContract | null = null;
     let reconcileErrors: string[] = [];
     if (proposed) {
@@ -111,12 +142,20 @@ export async function makePlan(study: Study): Promise<"approved" | "replan" | "s
         repository,
         platform: config.platform,
         pages: ctx.paper.pages,
-        ...(target ? { tolerance: target.tolerance } : {}),
+        tolerance: target ? target.tolerance : toleranceFor(claim).value,
       });
       if (reconciled.ok) contract = reconciled.contract;
       else reconcileErrors = reconciled.reasons;
     }
-    return { agentId: handle.agentId, status: outcome.status, reason: outcome.reason, plan, contract, reconcileErrors };
+    return {
+      agentId: handle.agentId,
+      status: outcome.status,
+      reason: outcome.reason,
+      plan,
+      contract,
+      reconcileErrors,
+      ...(settings.length ? { settingChecks } : {}),
+    };
   });
   const result = study.planOut;
   if (workshop && !result.plan) {

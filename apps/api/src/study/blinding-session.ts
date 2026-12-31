@@ -14,8 +14,7 @@ import {
 } from "./blinding.js";
 import { conditionRecord, isDefaultCondition, shownTarget } from "./condition.js";
 import type { StudyContext } from "./context.js";
-import { TOLERANCE } from "./contract.js";
-import type { PaperClaim } from "./roles.js";
+import { type OpenClaim, toleranceFor } from "./paper-code.js";
 import { errorText } from "./stage-runner.js";
 import type { EngineerRecord, Study, StudyConclusion } from "./state.js";
 import { runValues, type StatusDecision } from "./verdict.js";
@@ -68,7 +67,7 @@ export function seal(study: Study, input: Omit<SealedTarget, "schemaVersion" | "
   loadSealed(study);
 }
 
-export function sealFromClaim(study: Study, claim: PaperClaim): void {
+export function sealFromClaim(study: Study, claim: OpenClaim): void {
   const { input } = study;
   seal(study, {
     caseId: null,
@@ -77,7 +76,7 @@ export function sealFromClaim(study: Study, claim: PaperClaim): void {
     claimLocator: { page: claim.page, location: claim.location },
     metric: claim.metric,
     reportedValue: claim.reportedValue,
-    tolerance: TOLERANCE[claim.metric.unit],
+    tolerance: toleranceFor(claim).value,
   });
 }
 

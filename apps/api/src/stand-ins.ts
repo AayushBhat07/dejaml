@@ -53,13 +53,15 @@ export class ScriptedRuntime implements ContainerRuntime {
   createArgs: string[] = [];
   /** Per lab, the metric of the first, second, ... experiment run; after the last, the last repeats. Overrides resultAccuracyPercent. */
   resultSequence: number[] | null = null;
+  /** The metric worked out from the checkout that this lab mounts; overrides both. */
+  resultForCheckout: ((directory: string) => number) | null = null;
   /** What the open-lab edit record reports as changed in work/repo. */
   openLabEdits: Array<{ path: string; change: "added" | "changed" | "removed"; code: boolean }> = [];
   /** Make the first experiment run in each lab fail, to exercise recovery. */
   failFirstRun = false;
   /** Every `docker exec` argv, for assertions. */
   readonly execs: string[][] = [];
-  readonly #mounts = new Map<string, { artifacts: string; scratch: string; runs: number; tampered?: boolean }>();
+  readonly #mounts = new Map<string, { artifacts: string; scratch: string; checkout: string; runs: number; tampered?: boolean }>();
   readonly #created = new Map<string, string[]>();
   #kill: (() => void) | null = null;
 
@@ -110,13 +112,14 @@ export class ScriptedRuntime implements ContainerRuntime {
       this.#mounts.set(container, {
         artifacts: /src=([^,]+),/u.exec(mount)?.[1] ?? "",
         scratch: /src=([^,]+),/u.exec(scratchMount)?.[1] ?? "",
+        checkout: args.map((arg) => /src=([^,]+),dst=\/workspace\/case\/repo(?:,|$)/u.exec(arg)?.[1]).find(Boolean) ?? "",
         runs: 0,
       });
       return ok();
     }
     if (command === "exec") {
       const name = args.findIndex((arg) => this.containers.has(arg));
-      const mounts = this.#mounts.get(args[name] ?? "") ?? { artifacts: "", scratch: "", runs: 0, tampered: false };
+      const mounts = this.#mounts.get(args[name] ?? "") ?? { artifacts: "", scratch: "", checkout: "", runs: 0, tampered: false };
       const argv = args.slice(name + 1);
       this.execs.push(argv);
       if (argv.some((value) => value.includes("DEJAML_CLEANUP_NORMALIZE"))) return ok();
@@ -197,9 +200,11 @@ export class ScriptedRuntime implements ContainerRuntime {
         options.onOutput?.("stdout", `stand-in progress ${step}/3\n`);
         await new Promise((resolve) => setTimeout(resolve, this.execDelayMs / 3));
       }
-      const accuracy = this.resultSequence
-        ? (this.resultSequence[Math.min(mounts.runs, this.resultSequence.length) - 1] ?? this.resultAccuracyPercent)
-        : this.resultAccuracyPercent;
+      const accuracy = this.resultForCheckout
+        ? this.resultForCheckout(mounts.checkout)
+        : this.resultSequence
+          ? (this.resultSequence[Math.min(mounts.runs, this.resultSequence.length) - 1] ?? this.resultAccuracyPercent)
+          : this.resultAccuracyPercent;
       const result = JSON.stringify({ metrics: { accuracyPercent: accuracy } });
       const stdout = `DEJAML_RESULT=${JSON.stringify({ accuracyPercent: accuracy })}\n`;
       await writeFile(join(mounts.artifacts, "result.json"), result);

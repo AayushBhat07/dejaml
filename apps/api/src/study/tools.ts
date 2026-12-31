@@ -32,7 +32,7 @@ const SKIP_DIRS = new Set([".git"]);
 // ---------------------------------------------------------------------------
 // Host-side, read-only access to the pinned checkout.
 
-async function resolveInside(root: string, requested: string): Promise<string> {
+export async function resolveInside(root: string, requested: string): Promise<string> {
   const cleaned = requested.trim() === "" ? "." : requested.trim();
   if (cleaned.includes("\0") || posix.isAbsolute(cleaned) || cleaned.split(/[\\/]/u).includes("..")) {
     throw new ToolDenied("paths must be relative to the repository root and must not contain '..'");

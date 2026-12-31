@@ -7,6 +7,7 @@ import { carriesTargetValue, sealedView, withhold } from "../blinding-session.js
 import { executionClaim } from "../blinding.js";
 import { isDefaultCondition } from "../condition.js";
 import { checkExcerpt, reconcile } from "../contract.js";
+import { toleranceFor } from "../paper-code.js";
 import type { Plan } from "../roles.js";
 import { errorText } from "../stage-runner.js";
 import type { PlanStageOutput, Study } from "../state.js";
@@ -243,7 +244,14 @@ export async function planInWorkshop(study: Study): Promise<PlanStageOutput> {
         )
       )
         reasons.push("the repair contains a value it must not contain");
-      const reconciled = reconcile({ claim, plan, repository, platform: config.platform, pages: ctx.paper.pages });
+      const reconciled = reconcile({
+        claim,
+        plan,
+        repository,
+        platform: config.platform,
+        pages: ctx.paper.pages,
+        tolerance: toleranceFor(claim).value,
+      });
       if (!reconciled.ok) reasons.push(...reconciled.reasons);
       if (reasons.length || !reconciled.ok) {
         output = stopped(handle.agentId, outcome.status, { ...record, outcome: "refused", reasons });

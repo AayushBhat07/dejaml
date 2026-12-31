@@ -112,6 +112,8 @@ export function decideStatus(input: {
   adapter: boolean;
   /** The online workshop changed the paper's code, or only its data and packages: at most partially reproduced either way. */
   repaired?: "code" | "setup" | null;
+  /** Where the authors' code does not do what the paper says (open studies). */
+  codeDiffers?: string[];
   outcomes: EngineerOutcome[];
   engineersLaunched: number;
 }): StatusDecision {
@@ -191,6 +193,7 @@ export function decideStatus(input: {
     rewritten.length > 0 ||
     input.adapter ||
     Boolean(input.repaired) ||
+    (input.codeDiffers?.length ?? 0) > 0 ||
     contract.environment.compatibilityConstraints.length > 0 ||
     group.some((outcome) => outcome.review?.equivalence !== "equivalent" || (outcome.submission?.deviations.length ?? 0) > 0);
   const equivalence = deviations ? "minor_deviations" : "equivalent";
@@ -213,6 +216,7 @@ export function decideStatus(input: {
     : `tolerance ${tolerance}`;
   if (absoluteDifference > bound + 1e-9) {
     reasons.push(`${described} differs from the paper's ${reportedValue} by ${absoluteDifference} ${contract.metric.unit} (${boundText})`);
+    reasons.push(...(input.codeDiffers ?? []));
     return { status: "not_reproduced", reasons, consensus, representative, absoluteDifference, equivalence, spread };
   }
   if (usedInterval) reasons.push(`${described} is within ${absoluteDifference} of the paper's ${reportedValue} (${boundText})`);
@@ -222,6 +226,7 @@ export function decideStatus(input: {
       rewritten.length ? "part of the authors' code was rewritten" : null,
       input.repaired === "code" ? "the code was repaired in the online workshop" : null,
       input.repaired === "setup" ? "its data and packages were prepared in the online workshop" : null,
+      ...(input.codeDiffers ?? []),
       contract.environment.compatibilityConstraints.length ? "compatibility constraints changed package versions" : null,
       group.some((outcome) => (outcome.submission?.deviations.length ?? 0) > 0) ? "the engineer declared deviations" : null,
       group.some((outcome) => outcome.review?.equivalence === "partially_equivalent")

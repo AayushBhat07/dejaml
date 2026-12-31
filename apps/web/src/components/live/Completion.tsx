@@ -1,6 +1,6 @@
 import { Badge, type Tone } from "../Badge";
 import { equivalenceLabel, type AgentCard, type CleanupSummary, type LabCard, type RunView } from "../../lib/live-run";
-import type { CostTime, ReportSummary, RunSpreadSummary, WorkshopSummary } from "../../lib/run-client";
+import type { CostTime, ReportSummary, RunSpreadSummary, SettingSummary, SideTestsSummary, WorkshopSummary } from "../../lib/run-client";
 import { formatMetricValue } from "./format";
 
 export const RESULTS: Record<string, { label: string; tone: Tone; explanation: string }> = {
@@ -217,6 +217,92 @@ function WorkshopBlock({ workshop, measured }: { workshop: WorkshopSummary; meas
   );
 }
 
+const SETTING_STATES = {
+  differs: { label: "Differs", tone: "warning" },
+  matches: { label: "Matches", tone: "positive" },
+  not_found: { label: "Not found", tone: "neutral" },
+} as const satisfies Record<SettingSummary["status"], { label: string; tone: Tone }>;
+
+/** What the paper says next to what its code does, differences first (6.16). */
+function SettingsBlock({ settings }: { settings: SettingSummary[] }) {
+  const count = (status: SettingSummary["status"]) => settings.filter((item) => item.status === status).length;
+  const differs = count("differs");
+  const order = Object.keys(SETTING_STATES);
+  return (
+    <div className="stack-tight" data-testid="paper-code">
+      <h3 className="lab-subhead">Paper compared with its code</h3>
+      <p className="small">
+        {differs
+          ? `The code does not do what the paper says in ${differs} of ${settings.length} settings.`
+          : `No difference was found in ${settings.length} setting${settings.length === 1 ? "" : "s"}.`}{" "}
+        {count("not_found") ? `${count("not_found")} could not be found in the code. ` : ""}
+        <span className="muted">Compared before the run, without knowing the result.</span>
+      </p>
+      <ul className="scope-list small">
+        {[...settings]
+          .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status))
+          .map((item) => (
+            <li key={item.id}>
+              <Badge tone={SETTING_STATES[item.status].tone}>{SETTING_STATES[item.status].label}</Badge> {item.statement}
+              {item.page ? <span className="muted"> (page {item.page})</span> : null}
+              <div className="muted">
+                {item.path ? (
+                  <span className="mono">
+                    {item.path}
+                    {item.line ? `:${item.line}` : ""}
+                  </span>
+                ) : null}{" "}
+                {item.note}
+              </div>
+              {item.status === "differs" && item.excerpt ? (
+                <pre className="mono" style={{ overflow: "auto" }}>
+                  {item.excerpt}
+                </pre>
+              ) : null}
+            </li>
+          ))}
+      </ul>
+    </div>
+  );
+}
+
+/** One rerun per listed difference, each with only that difference changed; the result above stays (6.16). */
+function SideTestsBlock({ sideTests }: { sideTests: SideTestsSummary }) {
+  const { tests, untested, skipped } = sideTests;
+  const explained = tests.filter((item) => item.withinTolerance).length;
+  return (
+    <div className="stack-tight" data-testid="side-tests">
+      <h3 className="lab-subhead">Side tests: is a difference the reason?</h3>
+      <p className="small">
+        {skipped
+          ? `No side test ran: ${skipped}.`
+          : explained
+            ? `Following the paper in one setting brings the number within tolerance in ${explained} of ${tests.length} side test${tests.length === 1 ? "" : "s"}, which points to the reason for the gap.`
+            : "No single difference that was tested explains the gap."}{" "}
+        <span className="muted">Each is one offline run with one setting changed. They do not change the result.</span>
+      </p>
+      <ul className="scope-list small">
+        {tests.map((item) => (
+          <li key={item.id}>
+            <Badge tone={item.value === null ? "neutral" : item.withinTolerance ? "positive" : "warning"}>
+              {item.value === null ? "No number" : item.withinTolerance ? "Within tolerance" : "Still outside"}
+            </Badge>{" "}
+            {item.value === null ? null : <strong>{item.value} </strong>}
+            {item.statement}
+            <div className="muted">{item.problem ? `${item.why} (${item.problem})` : item.why}</div>
+            {item.change ? (
+              <pre className="mono" style={{ overflow: "auto" }}>
+                {item.change}
+              </pre>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      {!skipped && untested.length ? <p className="muted small">Not tested: {untested.join("; ")}.</p> : null}
+    </div>
+  );
+}
+
 /** The official command's runs as dots, with the 95% prediction interval around their mean and the paper's value once revealed (#12). */
 function RunsBlock({ runs, paperValue, unit }: { runs: RunSpreadSummary; paperValue: number | null; unit: string | null }) {
   const mean = runs.mean ?? runs.values[0]!;
@@ -346,7 +432,7 @@ export function Completion({
         <Stat label="We observed" value={formatMetricValue(observed, unit)} testId="observed-value" />
         <Stat
           label="Difference"
-          value={delta === null ? "–" : `${delta > 0 ? "+" : ""}${Math.round(delta * 100) / 100}`}
+          value={delta === null ? "–" : `${delta > 0 ? "+" : ""}${Number(delta.toPrecision(3))}`}
           unit={delta === null ? "" : unitWord}
           testId="delta-value"
         />
@@ -357,7 +443,14 @@ export function Completion({
           testId="tolerance-value"
         />
       </div>
+      {report?.toleranceNote && !sealed ? (
+        <p className="muted small" data-testid="tolerance-note">
+          Tolerance: {report.toleranceNote}.
+        </p>
+      ) : null}
       {report?.runs ? <RunsBlock runs={report.runs} paperValue={sealed ? null : paperValue} unit={unit} /> : null}
+      {report?.settings ? <SettingsBlock settings={report.settings} /> : null}
+      {report?.sideTests && !sealed ? <SideTestsBlock sideTests={report.sideTests} /> : null}
       {report?.workshop ? <WorkshopBlock workshop={report.workshop} measured={Boolean(report.runs)} /> : null}
       {report?.costTime ? <CostTimeBlock costTime={report.costTime} /> : null}
       {!report && view.native ? (

@@ -185,6 +185,12 @@ An open paper that the ordinary route cannot run gets one repair in a throwaway 
 
 See `docs/phases/phase-06/subphase-06-14-online-workshop.md`.
 
+### 6.16 Paper compared with its code — `IN PROGRESS`
+
+For an open paper, the settings the paper states are compared with the pinned code before anything runs, with a quote and a line for each. A difference caps the verdict at partially reproduced and is named next to the result. The tolerance is the paper's own ± when it prints one. After a result that was not reproduced, up to three offline side tests each switch one listed difference to what the paper says; they never change the result.
+
+See `docs/phases/phase-06/subphase-06-16-paper-code-check.md`.
+
 ## Change rule
 
 If a completed sub-phase is later reverted or materially changed:
