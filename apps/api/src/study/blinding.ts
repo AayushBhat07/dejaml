@@ -300,7 +300,9 @@ export function riggedAdapter(source: string): string | null {
 export type MetricDirection = "higher_is_better" | "lower_is_better";
 
 export function metricDirection(name: string): MetricDirection {
-  return /loss|error|rmse|mse|mae|nll|negative log|crps|brier|perplexity|distance|regret|wer|cer\b/iu.test(name)
+  return /loss|error|misclassif|rmse|mse|mae|mape|nll|negative log|crps|brier|perplexity|distance|regret|\b(?:wer|cer|eer|ece)\b/iu.test(
+    name,
+  )
     ? "lower_is_better"
     : "higher_is_better";
 }

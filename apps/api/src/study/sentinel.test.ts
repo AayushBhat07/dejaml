@@ -58,6 +58,7 @@ function leaks(value: unknown): string[] {
 
 type Mode =
   | "honest"
+  | "no_claim"
   | "workshop"
   | "workshop_undeclared"
   | "workshop_leaks"
@@ -187,6 +188,14 @@ class SentinelProvider implements ChatProvider {
     switch (role) {
       case "Paper Analyst":
         if (turn === 0) return [{ name: "paper_read_page", input: { page: 1 } }];
+        if (this.mode === "no_claim")
+          return finish({
+            status: "inconclusive",
+            summary: "Results appear only in figures.",
+            selectedRepositoryUrl: REPO,
+            claim: null,
+            reasons: ["no printed result"],
+          });
         return finish({
           status: "ready",
           summary: `Table 2 reports BOSS accuracy ${SENTINEL} on GunPoint.`,
@@ -786,7 +795,7 @@ describe("online workshop: an open paper the ordinary route cannot run", () => {
   it("stops after a second rejection, with both attempts in the report", async () => {
     const calls: string[] = [];
     let round = 0;
-    const { result } = await study("workshop", {
+    const { store, runId, result } = await study("workshop", {
       target: false,
       resultForCheckout: () => [20, 21][round++]!,
       rejectEveryReview: true,
@@ -796,6 +805,16 @@ describe("online workshop: an open paper the ordinary route cannot run", () => {
     expect(result.report.workshop?.earlier?.measured).toEqual([0.2]);
     expect(result.report.engineers.map((item) => item.value)).toEqual([0.21]);
     expect(result.report.result.status).not.toMatch(/reproduced$/u);
+    // Revealed with no accepted number: the comparison was not reached, and nothing else is reported as wrong.
+    expect(result.report.blinding.revealed).toBe(true);
+    const failed = proveBlinding({ store, runId, report: result.report }).filter((item) => !item.pass);
+    expect(failed).toEqual([
+      expect.objectContaining({ name: expect.stringMatching(/^comparison recomputes/u) as string, notReached: true }),
+    ]);
+    // A comparison that was recorded but is missing from the report is still a failure.
+    const hidden = structuredClone(result.report);
+    hidden.blinding.records.find((item) => item.phase === "deterministic_comparison")!.record.comparison = { observed: 1 };
+    expect(proveBlinding({ store, runId, report: hidden }).filter((item) => !item.pass && !item.notReached)).toHaveLength(1);
   });
 
   it("stays closed for reviewed targets and for papers that run without it", async () => {
@@ -995,6 +1014,14 @@ describe("blinded study: the sentinel value never reaches a blind agent, the bro
         .filter((item) => !item.pass)
         .map((item) => item.name),
     ).toEqual(expect.arrayContaining(["commitments recorded in the required order", "sealed commitment verified at the reveal"]));
+  });
+
+  it("a paper with no testable claim leaves checks not reached, never failed", async () => {
+    const { store, runId, result } = await study("no_claim", { target: false });
+    expect(result.report.result.reasons.join(" ")).toMatch(/no testable claim/u);
+    const failed = proveBlinding({ store, runId, report: result.report }).filter((item) => !item.pass);
+    expect(failed.length).toBeGreaterThan(0);
+    expect(failed.filter((item) => !item.notReached)).toEqual([]);
   });
 
   it("plan revision mode refuses an output path that misses the metric file and re-plans once; the published protocol only warns", async () => {

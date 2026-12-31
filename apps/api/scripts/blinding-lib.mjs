@@ -119,7 +119,7 @@ export function resultRow(row, report) {
     ],
     replans: Math.max(0, ...planning.map((stage) => stage.attempt - 1)),
     reviewVerdicts: (study?.blinding?.comparison?.blindVerdicts ?? []).slice(),
-    proofFailures: (report?.blindingProof ?? []).filter((item) => !item.pass).map((item) => item.name),
+    proofFailures: (report?.blindingProof ?? []).filter((item) => !item.pass && !item.notReached).map((item) => item.name),
     costUsd: study?.usage?.costUsd ?? null,
     inputTokens: study?.usage?.inputTokens ?? null,
     outputTokens: study?.usage?.outputTokens ?? null,

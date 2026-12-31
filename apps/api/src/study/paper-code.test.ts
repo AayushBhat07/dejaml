@@ -25,6 +25,10 @@ describe("toleranceFor", () => {
     ["a 0-1 score", claim("F1", "score", 0.8), 0.02, "default"],
     ["a score with no scale", claim("NLL", "score", 2.43), 0.1215, "default"],
     ["a small error", claim("RMSE", "score", 0.1), 0.005, "default"],
+    ["a small error in percent", claim("Expected Calibration Error (ECE)", "percent", 1.48), 0.074, "default"],
+    ["a small error as a fraction", claim("error rate", "fraction", 0.0148), 0.00074, "default"],
+    ["an error printed with one decimal", claim("test error", "percent", 0.8), 0.05, "default"],
+    ["a large error, never looser than before", claim("test error", "percent", 60), 2, "default"],
     ["a \u00b1 too wide to test anything", claim("accuracy", "percent", 60, 30), 2, "default"],
   ])("%s", (_name, input, value, source) => {
     expect(toleranceFor(input)).toMatchObject({ value, source });

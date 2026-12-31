@@ -271,7 +271,8 @@ describe("leak detection", () => {
 describe("execution view", () => {
   it("knows that a negative log-likelihood is better when lower", () => {
     expect(["test NLL", "negative log-likelihood", "CRPS"].map(metricDirection)).toEqual(Array(3).fill("lower_is_better"));
-    expect(["accuracy", "log-likelihood"].map(metricDirection)).toEqual(Array(2).fill("higher_is_better"));
+    expect(["ECE (%)", "WER", "misclassification rate"].map(metricDirection)).toEqual(Array(3).fill("lower_is_better"));
+    expect(["accuracy", "answer accuracy", "log-likelihood"].map(metricDirection)).toEqual(Array(3).fill("higher_is_better"));
   });
 
   it("drops the reported value, tolerance and paper reference, and adds the metric's direction", () => {

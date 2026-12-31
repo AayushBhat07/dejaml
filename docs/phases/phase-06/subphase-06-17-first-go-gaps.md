@@ -42,6 +42,10 @@ a measured number, against a target of eight. Issue #41 lists the 13 gaps. This 
     repair agent runs only the claimed result when the script's own options allow it. When not all repeats fit in half the
     lab's time limit, code makes as many as fit.
 
+Also fixed from the same test (gap 13): a study that was rejected, or that found no claim to test, no longer reports its
+blinding checks as failed. A check with nothing to look at says "not reached". The check that the blind verdicts were
+locked before the reveal now also runs on rejected studies.
+
 ## Limits
 
 - The dataset sizes are the agent's own count. The Reviewer can check them; code does not.

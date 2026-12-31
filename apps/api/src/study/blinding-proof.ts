@@ -80,7 +80,8 @@ export function proveBlinding(input: { store: RunStore; runId: string; report: M
       sealedBefore.every((agent) => agent.createdAt >= sealedRecord.at) &&
       JSON.stringify(sealedKeys) === JSON.stringify(SEALED_EVENT_KEYS),
     `sealed ${sealedRecord?.at ?? "never"}; first ${open ? "later " : ""}agent ${firstAfterSeal ?? "none"}; public fields ${sealedKeys.join(", ")}`,
-    sealedBefore.length === 0,
+    // A paper with no testable claim has nothing to seal: only the Supervisor's closing answer follows the analysts.
+    sealedBefore.length === 0 || (sealedRecord === null && sealedBefore.every((agent) => agent.role === "supervisor")),
   );
 
   // 2. The phases in the one allowed order, each first occurrence after the previous one.
@@ -219,6 +220,9 @@ export function proveBlinding(input: { store: RunStore; runId: string; report: M
 
   // 9. The comparison, recomputed in code from the revealed value and the locked observation.
   const comparison = blinding.comparison;
+  const compareRecord = first("deterministic_comparison")?.record as { comparison?: unknown; blindVerdicts?: string[] } | undefined;
+  // A rejected or failed run is revealed too, but leaves no accepted number: the recorded comparison is then empty.
+  const nothingToCompare = comparison === null && (unrevealed || compareRecord?.comparison === null);
   const lockedValues = observations.flatMap(
     (item) =>
       item?.engineers.flatMap((engineer) => [engineer.observedValue, ...(engineer.repeats ?? []).map((repeat) => repeat.observedValue)]) ??
@@ -248,20 +252,21 @@ export function proveBlinding(input: { store: RunStore; runId: string; report: M
       ? `|${comparison.observed} − ${comparison.reported}| = ${comparison.absoluteDelta}, tolerance ${comparison.tolerance}${
           comparison.intervalHalfWidth !== undefined ? `, interval ±${comparison.intervalHalfWidth} over ${compared.length} runs` : ""
         }, within: ${comparison.withinTolerance}`
-      : "no comparison",
-    unrevealed && comparison === null,
+      : "no accepted measurement to compare",
+    nothingToCompare,
   );
 
   // 10. The blind verdicts were locked first, and nothing raised the status.
   const finalRecord = first("final_status");
   const finalStatus = (finalRecord?.record as { status?: string } | undefined)?.status;
   const computed = report.result.computedStatus;
+  const blindVerdicts = comparison?.blindVerdicts ?? compareRecord?.blindVerdicts ?? [];
   check(
     "blind verdicts locked before the reveal; the status was only ever lowered",
-    (comparison?.blindVerdicts.length ?? 0) > 0 &&
+    blindVerdicts.length > 0 &&
       finalStatus === report.result.status &&
       (report.result.status === computed || DOWNGRADES[computed].includes(report.result.status)),
-    `blind verdicts ${comparison?.blindVerdicts.join(", ")}; computed ${computed}; final ${report.result.status}`,
+    `blind verdicts ${blindVerdicts.join(", ") || "none"}; computed ${computed}; final ${report.result.status}`,
     unrevealed && comparison === null,
   );
 

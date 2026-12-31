@@ -29,7 +29,10 @@ in [docs/phases/](docs/phases/).
 - Paper compared with its code, for papers without a reviewed case: settings the
   paper states are matched to lines of code before the run, and differences are
   shown with the result. The tolerance is the paper's own ± when it prints one;
-  scores with no fixed scale otherwise get ±5% of the paper's value.
+  scores with no fixed scale and small error rates otherwise get ±5% of the
+  paper's value.
+- Blinding checks of a rejected study, or of one with no claim to test, say "not
+  reached" instead of failed.
 - Start page under the upload form: how a study works, real results beside
   the papers' own, which papers work, what happens to an upload, common questions, a
   footer, and privacy, terms and page-not-found pages.

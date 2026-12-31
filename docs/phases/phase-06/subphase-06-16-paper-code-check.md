@@ -30,7 +30,9 @@ It is fixed when the paper's value is sealed, before any blind agent starts.
 
 - The paper's own ±, when it prints one for that number. A ± above a quarter of the value is ignored, because almost any
   run would pass.
-- Otherwise ±2 points for percentages and ±0.02 for numbers between 0 and 1, as before.
+- Otherwise ±2 points for percentages and ±0.02 for numbers between 0 and 1, as before. An error rate gets ±5% of the
+  paper's value when that is tighter, because ±2 points around an error of 1.48% would accept any run down to 0%. It is
+  never tighter than half the last digit the paper prints, so rounding alone cannot fail a run.
 - Otherwise, for scores with no fixed scale such as NLL or RMSE, ±5% of the paper's value. This is a starting choice.
 
 As before, a wider spread between the repeat runs widens the range. The page says whose tolerance was used.

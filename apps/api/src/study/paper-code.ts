@@ -163,6 +163,12 @@ export type Tolerance = { value: number; source: "paper" | "default"; note: stri
 /** A paper's ± above this share of its value would let almost any run pass, so the default is used instead. */
 const WIDEST_SPREAD = 0.25;
 
+/** Half of the last decimal place a number is written with: 0.8 gives 0.05. */
+function halfLastDigit(value: number): number {
+  const decimals = String(value).split(".")[1]?.length ?? 0;
+  return Number((0.5 * 10 ** -decimals).toFixed(decimals + 1));
+}
+
 /**
  * How far a rerun may be from the paper's number, fixed when the number is
  * sealed: the paper's own ± when it prints one, else a default by kind of number.
@@ -176,9 +182,16 @@ export function toleranceFor(claim: OpenClaim): Tolerance {
     return { value: spread.value, source: "paper", note: `the ±${spread.value} the paper prints (${kind})` };
   }
   const why = spread ? `the paper's ±${spread.value} is too wide to test anything` : "the paper gives no tolerance";
+  const isError = metricDirection(name) === "lower_is_better";
+  const share = Math.round(size * 0.05 * 1e6) / 1e6;
   // A score with no fixed scale, such as NLL or RMSE, needs a bound that grows with its size.
-  if (unit === "score" && size > 0 && (size > 1 || metricDirection(name) === "lower_is_better"))
-    return { value: Math.round(size * 0.05 * 1e6) / 1e6, source: "default", note: `${why}, so ±5% of its value is used` };
+  if (unit === "score" && size > 0 && (size > 1 || isError))
+    return { value: share, source: "default", note: `${why}, so ±5% of its value is used` };
+  // ±2 points around an error of 1.48% would accept any run down to 0%. Below half the last printed digit, rounding alone would fail a run.
+  if (unit !== "score" && size > 0 && isError) {
+    const value = Math.max(share, halfLastDigit(size));
+    if (value < TOLERANCE[unit]) return { value, source: "default", note: `${why}, so ±5% of its value is used for a small error rate` };
+  }
   return { value: TOLERANCE[unit], source: "default", note: `${why}, so the default for this kind of number is used` };
 }
 
