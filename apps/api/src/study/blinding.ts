@@ -174,6 +174,31 @@ export function findValue(value: number, unit: Unit | null, text: string): strin
   return null;
 }
 
+type SealedValue = { value: number; unit: Unit };
+/** What must stay hidden: the value of the claim under study, and those of the paper's other sealed claims. */
+export type SealedValues = SealedValue & { others?: SealedValue[] };
+
+const everySealed = (sealed: SealedValues): SealedValue[] => [sealed, ...(sealed.others ?? [])];
+
+/** The first form of any sealed value found in `text`, or null. */
+export function findSealed(sealed: SealedValues, text: string): string | null {
+  for (const { value, unit } of everySealed(sealed)) {
+    const found = findValue(value, unit, text);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** `withholdValue` for every sealed value. */
+export function withholdSealed(sealed: SealedValues, text: string): string {
+  return everySealed(sealed).reduce((out, { value, unit }) => withholdValue(value, unit, out), text);
+}
+
+/** `withholdInJson` for every sealed value. */
+export function withholdSealedInJson<T>(sealed: SealedValues, json: T): T {
+  return everySealed(sealed).reduce((out, { value, unit }) => withholdInJson(value, unit, out), json);
+}
+
 /** Names of results. A number after one of these is never a setting. */
 const RESULT_NAME =
   /^(?:acc|accuracy|accuracies|score|scores|f1|f|auc|auroc|auprc|roc|ap|map|error|err|precision|recall|result|results|r2|r²|r\^2|rmse|mse|mae|mape|nll|crps|brier|loss|mcc|kappa|ndcg|iou|dice|sensitivity|specificity|correlation|likelihood|performance|metric|value|mean|median|average|avg|std|total|overall|best|final|reported|published|paper|ours|expected|target|measured|observed|obtained|p)$/iu;
@@ -317,7 +342,7 @@ export type ExecutionClaim = {
 };
 
 /** What execution agents learn of the Paper Analyst's claim: what to measure, never what the paper measured. */
-export function executionClaim(claim: PaperClaim, sealed: { value: number; unit: Unit } | null): ExecutionClaim {
+export function executionClaim(claim: PaperClaim, sealed: SealedValues | null): ExecutionClaim {
   const view: ExecutionClaim = {
     method: claim.method,
     dataset: claim.dataset,
@@ -326,7 +351,7 @@ export function executionClaim(claim: PaperClaim, sealed: { value: number; unit:
     seedPolicy: claim.seedPolicy,
     metric: { name: claim.metric.name, unit: claim.metric.unit, direction: metricDirection(claim.metric.name) },
   };
-  return sealed ? withholdInJson(sealed.value, sealed.unit, view) : view;
+  return sealed ? withholdSealedInJson(sealed, view) : view;
 }
 
 export type ExecutionContract = Omit<ClaimContract, "reportedValue" | "tolerance" | "paperReference" | "metric"> & {
@@ -340,8 +365,8 @@ export function executionContract(contract: ClaimContract): ExecutionContract {
 }
 
 /** A repository mapping with every form of the sealed value withheld, before it is forwarded. */
-export function forwardableMapping(mapping: RepositoryMapping, sealed: { value: number; unit: Unit } | null): RepositoryMapping {
-  return sealed ? withholdInJson(sealed.value, sealed.unit, mapping) : mapping;
+export function forwardableMapping(mapping: RepositoryMapping, sealed: SealedValues | null): RepositoryMapping {
+  return sealed ? withholdSealedInJson(sealed, mapping) : mapping;
 }
 
 // ---------------------------------------------------------------------------

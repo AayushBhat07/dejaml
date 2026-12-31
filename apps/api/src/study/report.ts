@@ -11,6 +11,7 @@ import type { AcquiredDataset, LabImage, OfficialEdits, PreparedDependencies } f
 import type { Submission } from "./roles.js";
 import type { ControlRerun, EarlierEdits, Study, StudyConclusion } from "./state.js";
 import { publicTargetSummary } from "./targets.js";
+import { type ClaimReport, claimReports } from "./claims.js";
 import { type SettingCheck, toleranceFor } from "./paper-code.js";
 import { withhold } from "./blinding-session.js";
 import type { WorkshopRecord } from "./workshop.js";
@@ -72,6 +73,8 @@ export type MultiAgentReport = {
   adapter: { path: string; sha256: string; why: string; source: string; differences: string[] } | null;
   /** What the online workshop changed, downloaded and reached, when the study needed one (6.14). */
   workshop: WorkshopRecord | null;
+  /** Every claim the study named, in rank order, with why it could not run; null when there was only one (6.21). */
+  claims: ClaimReport[] | null;
   /** The paper's settings next to the code, compared before anything ran; null when the study does not compare them (6.16). */
   settings: SettingCheck[] | null;
   /** Reruns with one listed difference changed each, after a result that was not reproduced; they never change it (6.16). */
@@ -374,6 +377,7 @@ export function buildReport(
         }
       : null,
     workshop: study.planOut?.workshop ?? null,
+    claims: claimReports(study, decision),
     settings: study.planOut?.settingChecks ? (open ? study.planOut.settingChecks : withhold(study, study.planOut.settingChecks)) : null,
     sideTests,
     policy: study.policyOut

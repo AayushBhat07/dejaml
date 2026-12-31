@@ -331,6 +331,23 @@ describe("Live Run Dashboard", () => {
     expect(screen.queryByTestId("side-tests")).toBeNull();
   });
 
+  it("lists the paper's claims, with why the first one could not run", () => {
+    const claim = { method: "BOSS", dataset: "GunPoint", metric: "accuracy", reasons: [] };
+    const report: ReportSummary = {
+      ...finalReport,
+      claims: [
+        { ...claim, dataset: "ImageNet", state: "could_not_run", reasons: ["it needs a GPU"] },
+        { ...claim, state: "tested" },
+        { ...claim, dataset: "Coffee", state: "not_tried" },
+      ],
+    };
+    render(<LiveRun {...props} connection="closed" log={logOf(studyEvents)} report={report} />);
+    const items = [...screen.getByTestId("claims").querySelectorAll("li")].map((item) => item.textContent);
+    expect(items[0]).toMatch(/^Could not run.*ImageNet.*it needs a GPU$/u);
+    expect(items[1]).toMatch(/^Tested/u);
+    expect(items[2]).toMatch(/^Not tried/u);
+  });
+
   it("shows every side test beside the unchanged result", () => {
     const sideTests: ReportSummary["sideTests"] = {
       tests: [

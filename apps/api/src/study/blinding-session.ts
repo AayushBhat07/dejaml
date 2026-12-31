@@ -3,6 +3,7 @@ import { BlindingIntegrityError, type BlindingPhase, type BlindingRecord, sha256
 import {
   compareRevealed,
   environmentDigest,
+  findSealed,
   findValue,
   INTERVAL_RULE,
   lockObservation,
@@ -10,7 +11,7 @@ import {
   revealTarget,
   type SealedTarget,
   sealTarget,
-  withholdInJson,
+  withholdSealedInJson,
 } from "./blinding.js";
 import { conditionRecord, isDefaultCondition, shownTarget } from "./condition.js";
 import type { StudyContext } from "./context.js";
@@ -44,18 +45,29 @@ export function loadSealed(study: Study): void {
   const row = blinding.sealedTarget(runId);
   if (!row) return;
   const sealed = JSON.parse(row.canonical) as SealedTarget;
-  ctx.sealedForScan = { value: sealed.reportedValue, unit: sealed.metric.unit };
+  // The paper's other claims stay sealed too, whichever one is under study.
+  const others = blinding
+    .sealedTargets(runId)
+    .filter((item) => item.commitment !== row.commitment)
+    .map((item) => JSON.parse(item.canonical) as SealedTarget)
+    .map((item) => ({ value: item.reportedValue, unit: item.metric.unit }));
+  ctx.sealedForScan = { value: sealed.reportedValue, unit: sealed.metric.unit, ...(others.length ? { others } : {}) };
   study.shown = shownTarget(condition, sealed);
   study.shownSalt = sealed.nonce;
 }
 
-export function seal(study: Study, input: Omit<SealedTarget, "schemaVersion" | "comparisonRule" | "nonce">): void {
+type TargetToSeal = Omit<SealedTarget, "schemaVersion" | "comparisonRule" | "nonce">;
+
+/** Seals the target, and with it the claims an open study may fall back on. */
+export function seal(study: Study, input: TargetToSeal, fallbacks: TargetToSeal[] = []): void {
   const { runId, event, blinding } = study;
   if (blinding.sealedTarget(runId)) return loadSealed(study);
   const sealed = sealTarget(input);
+  const others = fallbacks.map((item) => sealTarget(item)).map(({ canonical, commitment }) => ({ canonical, commitment }));
   const record = blinding.seal(runId, {
     canonical: sealed.canonical,
     commitment: sealed.commitment,
+    fallbacks: others,
     record: { caseId: input.caseId, metric: input.metric.name, unit: input.metric.unit, comparisonRule: sealed.target.comparisonRule },
   });
   event("target_sealed", "completed", "Paper target sealed: the reported value stays hidden until the experiment and review are locked", {
@@ -63,21 +75,23 @@ export function seal(study: Study, input: Omit<SealedTarget, "schemaVersion" | "
     commitment: sealed.commitment,
     metric: input.metric.name,
     sealedAt: record.at,
+    ...(others.length ? { fallbackCommitments: others.map((item) => item.commitment) } : {}),
   });
   loadSealed(study);
 }
 
-export function sealFromClaim(study: Study, claim: OpenClaim): void {
-  const { input } = study;
-  seal(study, {
+/** Seals the Paper Analyst's own claims, the first one under study and the rest in rank order. */
+export function sealFromClaims(study: Study, claims: OpenClaim[]): void {
+  const [first, ...rest] = claims.map((claim) => ({
     caseId: null,
     caseVersion: null,
-    paperSha256: input.paper.file.sha256,
+    paperSha256: study.input.paper.file.sha256,
     claimLocator: { page: claim.page, location: claim.location },
     metric: claim.metric,
     reportedValue: claim.reportedValue,
     tolerance: toleranceFor(claim).value,
-  });
+  }));
+  if (first) seal(study, first, rest);
 }
 
 export function agentsStarted(study: Study): void {
@@ -112,13 +126,13 @@ export function isSealed(study: Study): boolean {
 /** Any JSON with every form of the sealed value withheld (unchanged when nothing is sealed). */
 export function withhold<T>(study: Study, json: T): T {
   const { sealedForScan } = study.ctx;
-  return sealedForScan ? withholdInJson(sealedForScan.value, sealedForScan.unit, json) : json;
+  return sealedForScan ? withholdSealedInJson(sealedForScan, json) : json;
 }
 
 /** A text carries the sealed value or the number the condition shows; a plan or adapter must carry neither. */
 export function carriesTargetValue(study: Study, text: string): boolean {
   const sealed = sealedView(study);
-  if (sealed && findValue(sealed.value, sealed.unit, text)) return true;
+  if (sealed && findSealed(sealed, text)) return true;
   return study.shown !== null && findValue(study.shown.value, study.shown.unit, text) !== null;
 }
 

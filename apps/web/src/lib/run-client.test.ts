@@ -286,6 +286,7 @@ describe("summarizeReport", () => {
       runs: null,
       workshop: null,
       settings: null,
+      claims: null,
       sideTests: null,
       toleranceNote: null,
     });

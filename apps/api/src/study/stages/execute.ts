@@ -47,7 +47,13 @@ export async function execute(study: Study): Promise<Measured | "replan" | "stop
   if (isSealed(study)) {
     const measuredCount = execOut.engineers.filter((item) => item.official?.exitCode === 0 && item.metric?.ok).length;
     if (!blinding.find(runId, "execution_completed", round)) {
-      ensurePhase(study, "execution_completed", round, { record: { engineers: execOut.engineers.length, measured: measuredCount } });
+      ensurePhase(study, "execution_completed", round, {
+        record: {
+          engineers: execOut.engineers.length,
+          measured: measuredCount,
+          officialRuns: execOut.engineers.filter((item) => item.official).length,
+        },
+      });
       event(
         "execution_completed",
         "completed",

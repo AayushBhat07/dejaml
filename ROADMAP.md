@@ -217,6 +217,12 @@ Chosen reports become public pages with their claim, verdict and evidence, check
 
 See `docs/phases/phase-06/subphase-06-20-public-gallery.md`.
 
+### 6.21 Next claim when the first cannot run — `IN PROGRESS`
+
+An open paper offers up to four claims, all sealed at the start. When one cannot run before any official run, the study moves to the next; a claim that ran is never replaced. This is step A of issue #14. Tested with scripted studies, not yet on a real paper.
+
+See `docs/phases/phase-06/subphase-06-21-next-claim.md`.
+
 ## Change rule
 
 If a completed sub-phase is later reverted or materially changed:

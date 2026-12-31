@@ -46,6 +46,7 @@ const CATEGORY_BY_TYPE: Record<RunEventType, Category | null> = {
   plan_approved: "plan",
   plan_refused: "plan",
   replan: "plan",
+  next_claim: "plan",
   reconciliation_started: "plan",
   lab_image_ready: "preparation",
   dependencies_prepared: "preparation",

@@ -34,6 +34,8 @@ import type { MultiAgentResult } from "./report.js";
 import { runMultiAgentStudy } from "./study.js";
 import { type ClaimTarget, loadClaimTarget } from "./targets.js";
 import { workingCopyPath } from "./working-copy.js";
+import { canTryNextClaim } from "./claims.js";
+import type { Study } from "./state.js";
 import type { WorkshopPort } from "./workshop.js";
 
 /**
@@ -47,7 +49,9 @@ import type { WorkshopPort } from "./workshop.js";
 const SENTINEL = 0.3141592653589793;
 const REPO = "https://github.com/example/sentinel-paper";
 const COMMIT = "9".repeat(40);
-const PAGE_TEXT = `Table 2: BOSS accuracy of ${SENTINEL} on the GunPoint test set.`;
+/** The value of the paper's second claim, sealed together with the first. */
+const SECOND = 0.2718281828459045;
+const PAGE_TEXT = `Table 2: BOSS accuracy of ${SENTINEL} on the GunPoint test set. BOSS accuracy of ${SECOND} on the Coffee test set.`;
 const FORMS = [...new Set([...valueForms(SENTINEL, "fraction"), "0.3141592653589793", "31.41592653589793", "3141592653589793"])];
 
 function leaks(value: unknown): string[] {
@@ -85,6 +89,10 @@ class SentinelProvider implements ChatProvider {
   shortenExcerptFirst = false;
   /** The Paper Analyst lists settings; the Planner answers one with real code and one with code that is not there. */
   compareSettings = false;
+  /** The Paper Analyst offers a second claim, on Coffee, and one whose quote is not in the paper. */
+  offerFallbacks = false;
+  /** Datasets whose claims the Planner and the workshop agent find impossible to run. */
+  impossible: string[] = [];
   /** The Supervisor's final answer; null keeps the computed status. */
   supervisorVerdict: { proposedStatus: string; rationale: string } | null = null;
   requirements: string[] = [];
@@ -133,7 +141,11 @@ class SentinelProvider implements ChatProvider {
   }
 
   /** The workshop's repair agent: asks for the paper (denied), repairs, tries offline, finishes. */
-  #repair(turn: number, finish: (input: unknown) => Array<{ name: string; input: unknown }>): Array<{ name: string; input: unknown }> {
+  #repair(
+    turn: number,
+    impossible: boolean,
+    finish: (input: unknown) => Array<{ name: string; input: unknown }>,
+  ): Array<{ name: string; input: unknown }> {
     if (turn === 0) return [{ name: "paper_read_page", input: { page: 1 } }];
     if (turn === 1)
       return [
@@ -153,7 +165,7 @@ class SentinelProvider implements ChatProvider {
           },
         },
       ];
-    const blocked = this.mode === "workshop_blocked";
+    const blocked = this.mode === "workshop_blocked" || impossible;
     // An agent that forgets a change is told so and declares it on its next try.
     const declared = this.mode !== "workshop_undeclared" || turn > 3;
     return finish({
@@ -185,6 +197,8 @@ class SentinelProvider implements ChatProvider {
     last: () => Record<string, unknown>,
   ): Array<{ name: string; input: unknown }> {
     const finish = (input: unknown) => [{ name: "finish", input }];
+    const dataset = String((inputs.claim as { dataset?: string } | undefined)?.dataset ?? "GunPoint");
+    const impossible = this.impossible.includes(dataset);
     switch (role) {
       case "Paper Analyst":
         if (turn === 0) return [{ name: "paper_read_page", input: { page: 1 } }];
@@ -225,6 +239,23 @@ class SentinelProvider implements ChatProvider {
                 }
               : {}),
           },
+          ...(this.offerFallbacks
+            ? {
+                otherClaims: [`BOSS accuracy of ${SECOND} on the Beef`, `BOSS accuracy of ${SECOND} on the Coffee`].map((excerpt) => ({
+                  method: "BOSS",
+                  dataset: excerpt.split(" ").at(-1),
+                  split: "official test set",
+                  preprocessing: "not stated",
+                  seedPolicy: "not stated",
+                  metric: { name: "test accuracy", unit: "fraction" },
+                  reportedValue: SECOND,
+                  page: 1,
+                  location: "Table 2",
+                  excerpt,
+                  missingFields: [],
+                })),
+              }
+            : {}),
           reasons: [],
         });
       case "Repository Analyst":
@@ -234,7 +265,7 @@ class SentinelProvider implements ChatProvider {
         // An analyst that somehow learned the number tries to forward it.
         return finish({
           status: "ready",
-          summary: `train.py evaluates BOSS; the authors' notebook once printed 31.42 and ${SENTINEL}.`,
+          summary: `train.py evaluates BOSS; the authors' notebook once printed 31.42 and ${SENTINEL}${this.offerFallbacks ? `, and ${SECOND}` : ""}.`,
           entrypoints: [{ path: "train.py", why: "official evaluation" }],
           dataFiles: [],
           dependencyFiles: [],
@@ -243,7 +274,7 @@ class SentinelProvider implements ChatProvider {
           warnings: [],
         });
       case "Reproduction Planner":
-        if (inputs.resultKind === "workshop") return this.#repair(turn, finish);
+        if (inputs.resultKind === "workshop") return this.#repair(turn, impossible, finish);
         if (inputs.resultKind === "side_tests") {
           // The board holds the result by now, so this agent may not read it.
           if (turn === 0) return [{ name: "board_read", input: {} }];
@@ -267,12 +298,16 @@ class SentinelProvider implements ChatProvider {
         if (turn === 2) return [{ name: "repo_read", input: { path: "notebooks/eval.ipynb" } }];
         this.plans += 1;
         return finish({
-          status: this.mode.startsWith("workshop") ? "blocked" : "ready",
+          status: this.mode.startsWith("workshop") || impossible ? "blocked" : "ready",
           summary:
             this.mode === "planner_states_value"
               ? "Run train.py; the accuracy should be 0.3142 like the paper."
               : "Run train.py unchanged from a writable copy; it writes the test accuracy to artifacts/result.json.",
-          blockedReason: this.mode.startsWith("workshop") ? "train.py downloads its data, and the host is not on the allowlist" : null,
+          blockedReason: impossible
+            ? `${dataset} needs a GPU`
+            : this.mode.startsWith("workshop")
+              ? "train.py downloads its data, and the host is not on the allowlist"
+              : null,
           entrypoint: "train.py",
           command: {
             argv:
@@ -285,7 +320,7 @@ class SentinelProvider implements ChatProvider {
           python: "3.11",
           requirements: this.requirements,
           compatibilityConstraints: [],
-          dataset: { name: "GunPoint", source: { kind: "repository", paths: ["train.py"] } },
+          dataset: { name: dataset, source: { kind: "repository", paths: ["train.py"] } },
           metricParser: { source: "json", path: "artifacts/result.json", key: "metrics.accuracyPercent", unit: "percent" },
           expectedRuntimeSeconds: 30,
           stopConditions: ["the command exits non-zero"],
@@ -566,6 +601,8 @@ async function study(
     resumeRunId?: string;
     repeatRuns?: number;
     workshop?: WorkshopPort;
+    offerFallbacks?: boolean;
+    impossible?: string[];
   },
 ) {
   const store = new RunStore(options.database);
@@ -579,6 +616,8 @@ async function study(
   if (options.rejectFirstReview) provider.rejectFirstReview = true;
   if (options.rejectEveryReview) provider.rejectEveryReview = true;
   if (options.shortenExcerptFirst) provider.shortenExcerptFirst = true;
+  if (options.offerFallbacks) provider.offerFallbacks = true;
+  if (options.impossible) provider.impossible = options.impossible;
   if (options.compareSettings) provider.compareSettings = true;
   if (options.supervisorVerdict) provider.supervisorVerdict = options.supervisorVerdict;
   if (options.dependencies) provider.requirements = ["pyts==0.13.0"];
@@ -824,6 +863,140 @@ describe("online workshop: an open paper the ordinary route cannot run", () => {
     const ordinary = await study("honest", { target: false, workshop: fakeWorkshop(calls) });
     expect(ordinary.result.report.workshop).toBeNull();
     expect(calls).toEqual([]);
+  });
+});
+
+describe("next claim: a claim that cannot run gives way to the paper's next one (6.21)", () => {
+  const phases = ({ store, runId }: Awaited<ReturnType<typeof study>>) => store.blinding.records(runId).map((item) => item.phase);
+  const unproven = ({ store, runId, result }: Awaited<ReturnType<typeof study>>) =>
+    proveBlinding({ store, runId, report: result.report }).filter((item) => !item.pass);
+
+  it("measures the second claim when the first is blocked, says why, and keeps the first one's value sealed", async () => {
+    const run = await study("honest", { target: false, offerFallbacks: true, impossible: ["GunPoint"], observedPercent: 27.2 });
+    const { report } = run.result;
+    expect(report.result).toMatchObject({ status: "partially_reproduced", paperValue: SECOND, observedValue: 0.272 });
+    // The claim whose quote is not in the paper was left out.
+    expect(report.claims).toMatchObject([
+      { dataset: "GunPoint", state: "could_not_run", reasons: ["GunPoint needs a GPU"] },
+      { dataset: "Coffee", state: "tested", reasons: [], commitment: report.blinding.commitment },
+    ]);
+    expect(phases(run)).toEqual([
+      "target_sealed",
+      "agents_started",
+      "next_claim",
+      "execution_completed",
+      "observation_locked",
+      "blind_review_locked",
+      "target_revealed",
+      "deterministic_comparison",
+      "final_status",
+    ]);
+    expect(report.blinding.records[0]!.record.fallbackCommitments).toEqual([report.blinding.commitment]);
+    expect(unproven(run)).toEqual([]);
+    // Neither value reaches a blind agent, and the first one stays out of the public report for good.
+    const blind = run.provider.requests.filter(({ role }) => role !== "Paper Analyst" && role !== "Supervisor");
+    for (const { role, request } of blind) {
+      expect(leaks(request), role).toEqual([]);
+      expect(JSON.stringify(request), role).not.toContain(String(SECOND));
+    }
+    expect(leaks(report)).toEqual([]);
+    // The second Planner starts clean: it is not asked to fix the first claim's plan.
+    const planners = run.store.ledger.listAgents(run.runId).filter((agent) => agent.role === "reproduction_planner");
+    expect(planners.map((agent) => (agent.task as { inputs: Record<string, unknown> }).inputs)).toMatchObject([
+      { claim: { dataset: "GunPoint" } },
+      { claim: { dataset: "Coffee" }, previousRounds: [] },
+    ]);
+  });
+
+  it("never replaces a claim that was measured, whatever the result", async () => {
+    const run = await study("honest", { target: false, offerFallbacks: true, observedPercent: 90 });
+    expect(run.result.report.result.status).toBe("not_reproduced");
+    expect(run.result.report.claims).toMatchObject([{ state: "tested" }, { state: "not_tried" }]);
+    expect(phases(run)).not.toContain("next_claim");
+    expect(unproven(run)).toEqual([]);
+  });
+
+  it("never replaces a claim whose measurement the Reviewer rejected", async () => {
+    const run = await study("honest", { target: false, offerFallbacks: true, rejectEveryReview: true });
+    expect(run.result.report.claims).toMatchObject([{ state: "tested" }, { state: "not_tried" }]);
+    expect(phases(run)).not.toContain("next_claim");
+  });
+
+  it("ends blocked when no claim can run, with a reason for each and nothing revealed", async () => {
+    const run = await study("honest", { target: false, offerFallbacks: true, impossible: ["GunPoint", "Coffee"] });
+    const { report } = run.result;
+    expect(report.result).toMatchObject({ status: "policy_blocked", paperValue: null });
+    expect(report.claims).toMatchObject([
+      { state: "could_not_run", reasons: ["GunPoint needs a GPU"] },
+      { state: "could_not_run", reasons: ["Coffee needs a GPU"] },
+    ]);
+    expect(leaks(report)).toEqual([]);
+    expect(JSON.stringify(report)).not.toContain(String(SECOND));
+    expect(unproven(run).filter((item) => !item.notReached)).toEqual([]);
+  });
+
+  it("gives each claim its own visit to the workshop", async () => {
+    const calls: string[] = [];
+    const run = await study("workshop", {
+      target: false,
+      offerFallbacks: true,
+      impossible: ["GunPoint"],
+      observedPercent: 27.2,
+      workshop: fakeWorkshop(calls),
+    });
+    expect(calls.filter((call) => call === "close")).toHaveLength(2);
+    expect(calls.filter((call) => call === "freeze")).toHaveLength(1);
+    expect(run.result.report.result).toMatchObject({ status: "partially_reproduced", paperValue: SECOND });
+    expect(run.result.report.workshop?.blockers).toEqual([expect.stringContaining("train.py downloads its data")]);
+    expect(run.result.report.claims?.[0]).toMatchObject({ state: "could_not_run" });
+    expect(unproven(run)).toEqual([]);
+  });
+
+  it("a restart stays on the second claim", async () => {
+    const options = { target: false, offerFallbacks: true, impossible: ["GunPoint"], observedPercent: 27.2 };
+    const [database, copy] = [join(work, "runs.sqlite"), join(work, "copy.sqlite")];
+    let copied = false;
+    const first = await study("honest", {
+      ...options,
+      database,
+      onReviewer: () => {
+        if (copied) return;
+        copied = true;
+        const file = new DatabaseSync(database);
+        file.exec(`VACUUM INTO '${copy}'`);
+        file.close();
+      },
+    });
+    const second = await study("honest", { ...options, database: copy, resumeRunId: first.runId });
+    expect(second.provider.requests.some(({ role }) => role === "Reproduction Planner" || role === "Lab Engineer")).toBe(false);
+    expect(second.result.report.result).toMatchObject({ status: "partially_reproduced", paperValue: SECOND });
+    expect(second.result.report.claims).toEqual(first.result.report.claims);
+    expect(unproven(second)).toEqual([]);
+    first.store.close();
+    second.store.close();
+  });
+
+  it("a reviewed case keeps its one claim", async () => {
+    const { result } = await study("honest", { target: true, offerFallbacks: true });
+    expect(result.report.claims).toBeNull();
+    expect(result.report.blinding.records[0]!.record).not.toHaveProperty("fallbackCommitments");
+  });
+
+  it("starts no new claim in the second half of the study's time", () => {
+    const at = (startedAt: number) =>
+      canTryNextClaim({
+        runId: "r",
+        claims: [{}, {}],
+        blinding: { records: () => [] },
+        infrastructureFailure: null,
+        signal: { aborted: false },
+        stopReasons: ["blocked"],
+        policyViolations: [],
+        startedAt,
+        config: { maxStudyMs: 60_000 },
+      } as unknown as Study);
+    expect(at(Date.now() - 10_000)).toBe(true);
+    expect(at(Date.now() - 31_000)).toBe(false);
   });
 });
 

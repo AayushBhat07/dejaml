@@ -1,7 +1,7 @@
 import type { AgentRole } from "@dejaml/agent-runtime";
 import { type RunStore, sha256Hex } from "@dejaml/run-store";
 
-import { compareRevealed, lockObservation, type Observation, revealTarget, type SealedTarget, valueForms } from "./blinding.js";
+import { compareRevealed, findValue, lockObservation, type Observation, revealTarget, type SealedTarget, valueForms } from "./blinding.js";
 import { SHOWN_ROLES } from "./condition.js";
 import { canonicalJson } from "./contract.js";
 import type { MultiAgentReport } from "./report.js";
@@ -71,6 +71,9 @@ export function proveBlinding(input: { store: RunStore; runId: string; report: M
   const sealedBefore = open ? agents.filter((agent) => agent.role !== "paper_analyst" && agent.role !== "repository_analyst") : agents;
   const firstAfterSeal = sealedBefore.map((agent) => agent.createdAt).sort()[0];
   const sealedEvent = events.find((item) => item.type === "target_sealed") ?? null;
+  // Every claim the study could test was committed at this moment, whichever one it ended on.
+  const fallbackCommitments = (sealedRecord?.record.fallbackCommitments as string[] | undefined) ?? [];
+  const sealedCommitments: Array<string | null> = [sealedRecord?.commitment ?? null, ...fallbackCommitments];
   const sealedKeys = sealedEvent ? Object.keys(sealedEvent.publicPayload).sort() : [];
   check(
     open ? "target sealed before any planning, lab or review agent existed" : "target sealed before any agent existed",
@@ -78,7 +81,8 @@ export function proveBlinding(input: { store: RunStore; runId: string; report: M
       records[0]?.phase === "target_sealed" &&
       sealedBefore.length > 0 &&
       sealedBefore.every((agent) => agent.createdAt >= sealedRecord.at) &&
-      JSON.stringify(sealedKeys) === JSON.stringify(SEALED_EVENT_KEYS),
+      sealedCommitments.includes(blinding.commitment) &&
+      JSON.stringify(sealedKeys.filter((key) => key !== "fallbackCommitments")) === JSON.stringify(SEALED_EVENT_KEYS),
     `sealed ${sealedRecord?.at ?? "never"}; first ${open ? "later " : ""}agent ${firstAfterSeal ?? "none"}; public fields ${sealedKeys.join(", ")}`,
     // A paper with no testable claim has nothing to seal: only the Supervisor's closing answer follows the analysts.
     sealedBefore.length === 0 || (sealedRecord === null && sealedBefore.every((agent) => agent.role === "supervisor")),
@@ -101,6 +105,19 @@ export function proveBlinding(input: { store: RunStore; runId: string; report: M
     unrevealed &&
       firsts.filter((sequence) => sequence > 0).every((sequence, index, reached) => index === 0 || sequence > reached[index - 1]!),
   );
+
+  if (fallbackCommitments.length > 0) {
+    const moves = records.filter((item) => item.phase === "next_claim");
+    const firstRun = records.find(
+      (item) => item.phase === "observation_locked" || (item.phase === "execution_completed" && item.record.officialRuns !== 0),
+    );
+    check(
+      "the study moved to another claim only before any official run, in the sealed order",
+      moves.every((item, index) => item.commitment === sealedCommitments[index + 1] && item.sequence < (firstRun?.sequence ?? Infinity)) &&
+        blinding.commitment === sealedCommitments[moves.length],
+      `${sealedCommitments.length} claims sealed; ${moves.length} could not run`,
+    );
+  }
 
   // 3. The sealed commitment, recomputed from the revealed payload.
   let target: SealedTarget | null = null;
@@ -168,10 +185,21 @@ export function proveBlinding(input: { store: RunStore; runId: string; report: M
       }
     }
   };
+  // The paper's other claims were never revealed, so a leak names no value.
+  const otherValues = store.blinding
+    .sealedTargets(runId)
+    .filter((item) => item.commitment !== blinding.commitment)
+    .map((item) => JSON.parse(item.canonical) as SealedTarget);
+  const scanOthers = (where: string, value: unknown): void => {
+    const text = JSON.stringify(value);
+    if (otherValues.some((item) => findValue(item.reportedValue, item.metric.unit, text)))
+      leaks.push(`${where}: the value of another sealed claim`);
+  };
   let scanned = 0;
   for (const agent of blindAgents) {
     if (agent.createdAt >= revealAt) continue;
     scan(`${agent.role} task`, agent.task, true);
+    scanOthers(`${agent.role} task`, agent.task);
     // A sighted study's shown value is a leak by structure, even when the value has no distinctive written form.
     const shownValue = (agent.task as { inputs?: { paperResult?: { value?: unknown } } }).inputs?.paperResult?.value;
     if (target && shownValue === target.reportedValue) leaks.push(`${agent.role} task: the paper's value as paperResult`);
@@ -181,6 +209,7 @@ export function proveBlinding(input: { store: RunStore; runId: string; report: M
       scanned += 1;
       // A tool result may carry what the lab measured, which can equal the paper's value.
       scan(`${agent.role} turn ${turn.sequence}`, turn.message, role !== "tool");
+      if (role !== "tool") scanOthers(`${agent.role} turn ${turn.sequence}`, turn.message);
     }
   }
   check(

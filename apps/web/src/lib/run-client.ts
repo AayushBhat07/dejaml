@@ -146,6 +146,8 @@ export type ReportSummary = {
   workshop?: WorkshopSummary | null;
   /** The paper's settings next to the code; null when the study did not compare them (6.16). */
   settings?: SettingSummary[] | null;
+  /** Every claim the study named, in the order it tried them; null when there was only one (6.21). */
+  claims?: ClaimSummary[] | null;
   /** Whose tolerance was used and why, once revealed. */
   toleranceNote?: string | null;
   /** Reruns with one listed difference changed each, after a result that was not reproduced (6.16). */
@@ -165,6 +167,14 @@ export type SideTestsSummary = {
   }>;
   untested: string[];
   skipped: string | null;
+};
+
+export type ClaimSummary = {
+  method: string;
+  dataset: string;
+  metric: string;
+  state: "tested" | "could_not_run" | "not_tried";
+  reasons: string[];
 };
 
 export type SettingSummary = {
@@ -339,6 +349,7 @@ export function summarizeReport(raw: unknown): ReportSummary | null {
     workshop: workshopFrom(record(study.workshop)),
     rewrittenCode: [...new Set(engineers.flatMap((engineer) => texts(record(engineer.review).rewrittenCode)))],
     settings: settingsFrom(study.settings),
+    claims: claimsFrom(study.claims),
     sideTests: revealed ? sideTestsFrom(study.sideTests) : null,
     toleranceNote: revealed ? text(result.toleranceNote) : null,
     reviews: engineers.flatMap((engineer) => {
@@ -370,6 +381,17 @@ function costTimeFrom(study: Record<string, unknown>): CostTime | null {
     outputTokens: num(usage.outputTokens) ?? 0,
     modelCalls: num(usage.providerAttempts) ?? 0,
   };
+}
+
+function claimsFrom(claims: unknown): ClaimSummary[] | null {
+  if (!Array.isArray(claims) || claims.length < 2) return null;
+  return claims.map(record).map((item) => ({
+    method: String(item.method ?? ""),
+    dataset: String(item.dataset ?? ""),
+    metric: String(record(item.metric).name ?? ""),
+    state: item.state === "tested" || item.state === "could_not_run" ? item.state : "not_tried",
+    reasons: texts(item.reasons),
+  }));
 }
 
 function settingsFrom(settings: unknown): SettingSummary[] | null {

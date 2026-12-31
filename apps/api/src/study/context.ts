@@ -17,7 +17,7 @@ import type { acquireGithubRepository, RepositoryReceipt } from "@dejaml/reposit
 import type { RunStore } from "@dejaml/run-store";
 import type { z } from "zod";
 
-import type { SealedTarget } from "./blinding.js";
+import type { SealedValues } from "./blinding.js";
 import type { StudyCondition } from "./condition.js";
 import type { Projection } from "./projection.js";
 import type { FrozenRepair, LiveWorkshop, WorkshopPort } from "./workshop.js";
@@ -276,10 +276,11 @@ export type StudyContext = {
    */
   projection: Projection | null;
   /**
-   * Trusted code only: the sealed value, used to withhold it from projections
-   * and to refuse any agent request that carries it. No tool returns it.
+   * Trusted code only: the sealed value and those of the paper's other sealed
+   * claims, used to withhold them from projections and to refuse any agent
+   * request that carries one. No tool returns them.
    */
-  sealedForScan: { value: number; unit: SealedTarget["metric"]["unit"] } | null;
+  sealedForScan: SealedValues | null;
   /** What the execution agents are told about the paper's result, and how free their lab is. */
   condition: StudyCondition;
   pinnedCommit: string | null;

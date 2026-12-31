@@ -1,6 +1,7 @@
 import { Badge, type Tone } from "../Badge";
 import { equivalenceLabel, type AgentCard, type CleanupSummary, type LabCard, type RunView } from "../../lib/live-run";
 import type {
+  ClaimSummary,
   CostTime,
   ReportSummary,
   RunSpreadSummary,
@@ -261,6 +262,40 @@ const SETTING_STATES = {
   not_found: { label: "Not found", tone: "neutral" },
 } as const satisfies Record<SettingSummary["status"], { label: string; tone: Tone }>;
 
+const CLAIM_STATES: Record<ClaimSummary["state"], { label: string; tone: Tone }> = {
+  tested: { label: "Tested", tone: "accent" },
+  could_not_run: { label: "Could not run", tone: "warning" },
+  not_tried: { label: "Not tried", tone: "neutral" },
+};
+
+/** The claims an open study could test, and why it moved past any of them (6.21). */
+function ClaimsBlock({ claims }: { claims: ClaimSummary[] }) {
+  return (
+    <div className="stack-tight" data-testid="claims">
+      <h3 className="lab-subhead">Claims from this paper</h3>
+      <p className="small">
+        The next claim is tried only when the one before could not run at all.{" "}
+        <span className="muted">All were sealed at the start, and a claim that ran is never replaced.</span>
+      </p>
+      <ol className="scope-list small">
+        {claims.map((item, index) => (
+          <li key={index}>
+            <Badge tone={CLAIM_STATES[item.state].tone}>{CLAIM_STATES[item.state].label}</Badge> {item.method} on {item.dataset},{" "}
+            {item.metric}
+            {item.state === "could_not_run"
+              ? item.reasons.map((reason) => (
+                  <div key={reason} className="muted">
+                    {reason}
+                  </div>
+                ))
+              : null}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 /** What the paper says next to what its code does, differences first (6.16). */
 function SettingsBlock({ settings }: { settings: SettingSummary[] }) {
   const count = (status: SettingSummary["status"]) => settings.filter((item) => item.status === status).length;
@@ -500,6 +535,7 @@ export function Completion({
         </p>
       ) : null}
       {report?.runs ? <RunsBlock runs={report.runs} paperValue={sealed ? null : paperValue} unit={unit} /> : null}
+      {report?.claims ? <ClaimsBlock claims={report.claims} /> : null}
       {report?.settings ? <SettingsBlock settings={report.settings} /> : null}
       {report?.sideTests && !sealed ? <SideTestsBlock sideTests={report.sideTests} /> : null}
       {report?.workshop ? <WorkshopBlock workshop={report.workshop} measured={Boolean(report.runs)} /> : null}

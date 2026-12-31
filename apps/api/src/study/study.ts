@@ -7,7 +7,8 @@ import { acquireGithubRepository } from "@dejaml/repository-intake";
 
 import { launch, resultSchemaFor } from "./agents.js";
 import { agentsStarted, loadSealed, recordFinalStatus, seal } from "./blinding-session.js";
-import { findValue } from "./blinding.js";
+import { findSealed } from "./blinding.js";
+import { canTryNextClaim, tryNextClaim } from "./claims.js";
 import { LocalArtifactStore } from "../boundaries.js";
 import { cleanUpStudy } from "./cleanup.js";
 import { DEFAULT_CONDITION } from "./condition.js";
@@ -85,7 +86,7 @@ async function openStudy(input: StudyInput, deps: MultiAgentDependencies, signal
       // The Planner that writes side tests starts after the reveal and stays blind (6.16).
       const revealed = study.revealed && agent.role !== "reproduction_planner";
       if (agent.role === "paper_analyst" || revealed || !ctx.sealedForScan || study.shown?.kind === "true") return null;
-      return findValue(ctx.sealedForScan.value, ctx.sealedForScan.unit, text) ? "it carries the sealed paper value" : null;
+      return findSealed(ctx.sealedForScan, text) ? "it carries the sealed paper value" : null;
     },
   });
   const study: Study = {
@@ -119,6 +120,8 @@ async function openStudy(input: StudyInput, deps: MultiAgentDependencies, signal
     revealed: null,
     shown: null,
     shownSalt: "",
+    startedAt: Date.now(),
+    claims: [],
     paperOut: null,
     repoOut: null,
     planOut: null,
@@ -130,7 +133,10 @@ async function openStudy(input: StudyInput, deps: MultiAgentDependencies, signal
   return study;
 }
 
-/** Reads the paper and the repository, then runs the ordinary rounds and, if they stop an open paper, one in the online workshop. */
+/**
+ * Reads the paper and the repository, then runs the ordinary rounds and, if they stop an open paper, one in the online
+ * workshop. When neither starts an official run, the same begins again with the paper's next claim.
+ */
 async function investigate(study: Study): Promise<void> {
   const { ctx, stopReasons } = study;
   await analyse(study);
@@ -152,10 +158,14 @@ async function investigate(study: Study): Promise<void> {
     );
     return;
   }
-  await runRounds(study);
-  if (canOpenWorkshop(study)) {
-    enterWorkshop(study);
+  for (;;) {
     await runRounds(study);
+    if (canOpenWorkshop(study)) {
+      enterWorkshop(study);
+      await runRounds(study);
+    }
+    if (!canTryNextClaim(study)) return;
+    await tryNextClaim(study);
   }
 }
 

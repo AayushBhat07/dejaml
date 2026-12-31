@@ -2,17 +2,15 @@ import type { StageRetryReason } from "@dejaml/contracts";
 
 import { launch } from "./agents.js";
 import { withhold } from "./blinding-session.js";
+import { activeClaim, replanNotes, replanReasons } from "./claims.js";
 import { releasePrepared } from "./prepared-files.js";
 import { type SupervisorCheckpoint, SupervisorCheckpointSchema } from "./roles.js";
 import { inWorkshop } from "./stages/workshop.js";
 import type { Study } from "./state.js";
 
 export function canReplan(study: Study, reason: StageRetryReason): boolean {
-  const { runId, stages, config } = study;
-  const reasons = stages
-    .transitions(runId)
-    .filter((item) => item.stage === "reconciling" && item.to === "invalidated")
-    .map((item) => item.reason as StageRetryReason);
+  const { config } = study;
+  const reasons = replanReasons(study);
   // A repaired paper may go back to the workshop once, whatever the reason: each visit is long.
   if (inWorkshop(study)) return config.maxReplans > 0 && reasons.at(-1) === "workshop_repair";
   const used = new Set(reasons);
@@ -21,10 +19,7 @@ export function canReplan(study: Study, reason: StageRetryReason): boolean {
 
 /** What each re-plan asked for, read from the board so that a restart keeps it. */
 export function replanGuidance(study: Study): Array<Record<string, unknown>> {
-  return study.board
-    .list(["note"])
-    .filter((entry) => entry.authorRole === "system" && entry.payload.replan !== undefined)
-    .map(({ payload }) => ({ reason: payload.replan, guidance: payload.guidance, evidence: payload.evidence }));
+  return replanNotes(study).map((payload) => ({ reason: payload.replan, guidance: payload.guidance, evidence: payload.evidence }));
 }
 
 export async function replan(study: Study, reason: StageRetryReason, guidance: string, evidence: Record<string, unknown>): Promise<void> {
@@ -33,7 +28,7 @@ export async function replan(study: Study, reason: StageRetryReason, guidance: s
     kind: "note",
     authorAgentId: null,
     authorRole: "system",
-    payload: withhold(study, { replan: reason, guidance: guidance.slice(0, 2_000), evidence }),
+    payload: withhold(study, { replan: reason, claim: activeClaim(study), guidance: guidance.slice(0, 2_000), evidence }),
   });
   await releasePrepared(study);
   stages.invalidate(runId, "reconciling", reason);

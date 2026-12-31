@@ -64,7 +64,11 @@ const OpenClaimSchema = PaperClaimSchema.extend({
       "How many runs or seeds the paper says this number averages; null when it does not say. Folds of one cross-validation are not runs.",
     ),
 });
-export const OpenPaperClaimResultSchema = PaperClaimResultSchema.extend({ claim: OpenClaimSchema.nullable() });
+export const OpenPaperClaimResultSchema = PaperClaimResultSchema.extend({
+  claim: OpenClaimSchema.nullable(),
+  otherClaims: z.array(OpenClaimSchema).max(3).default([]).describe("Claims to try, in this order, when `claim` cannot run."),
+});
+export type OpenPaperClaimResult = z.infer<typeof OpenPaperClaimResultSchema>;
 /** The claim of an open study; older and reviewed studies carry none of these fields. */
 export type OpenClaim = PaperClaim & Partial<Pick<z.infer<typeof OpenClaimSchema>, "reportedSpread" | "settings" | "runsAveraged">>;
 
@@ -101,6 +105,7 @@ export const ANALYST_SETTINGS = [
   "settings: list up to 12 settings the paper states that shape this number: dataset version, split, metric definition, preprocessing, model variant, hyperparameters, how the final model or the number of rounds, epochs or layers is chosen (model_selection), training, and how many runs are averaged. Give each its rule or value, not only its topic: write which criterion selects the model, not that a validation set is used. Never put a result in a setting.",
   "reportedSpread: when the paper prints a ± for this very number, give it and what the paper says it is; otherwise null.",
   "runsAveraged: when the paper says this number is the mean of several runs or seeds, give how many; otherwise null.",
+  "otherClaims: `claim` stays your first choice. Add up to three more numeric claims of this paper, best first, that code tries only when the ones before cannot run at all. Choose claims that could run where the first one could not: a smaller dataset or one the authors include, a lighter method, a single script. Each has its own page and verbatim excerpt; at most five settings each, the ones that matter most. Leave it empty when the paper has no other claim a CPU could check.",
 ].join("\n");
 
 export const PLANNER_SETTINGS =

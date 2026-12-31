@@ -9,6 +9,10 @@ in [docs/phases/](docs/phases/).
 
 ### Added
 
+- Next claim: when an open paper's first claim cannot run at all, the study tries
+  the paper's next one, up to four in all. Every claim is sealed at the start, a
+  claim that ran is never replaced, and the result page lists each claim with why
+  it could not run (#14, step A).
 - Download a working copy of a measured study: a zip with the authors' code, the
   repairs, the data and pinned packages, run by one Docker command.
 - Public gallery on the site (`site/gallery/`), filled with

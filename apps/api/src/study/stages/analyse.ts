@@ -1,6 +1,7 @@
 import { launch } from "../agents.js";
-import { agentsStarted, sealedView, sealFromClaim, withhold } from "../blinding-session.js";
+import { agentsStarted, sealedView, sealFromClaims, withhold } from "../blinding-session.js";
 import { executionClaim, forwardableMapping } from "../blinding.js";
+import { usableClaims, useActiveClaim } from "../claims.js";
 import { checkExcerpt } from "../contract.js";
 import { claimQuoteProblems, comparesCode, OpenPaperClaimResultSchema } from "../paper-code.js";
 import { PaperClaimResultSchema, RepositoryMappingSchema } from "../roles.js";
@@ -24,7 +25,11 @@ export async function analyse(study: Study): Promise<void> {
       const handle = await launch(study, "paper_analyst", {
         stage: "analyzing_paper",
         label: "paper-analyst",
-        objective: target ? "Verify the reviewed claim against the paper." : "Select the one claim to reproduce.",
+        objective: target
+          ? "Verify the reviewed claim against the paper."
+          : compares
+            ? "Select the claim to reproduce, and the claims to fall back on when it cannot run."
+            : "Select the one claim to reproduce.",
         inputs: {
           paper: { name: input.paper.file.originalName, pages: input.paper.pageCount },
           repositoryCandidates: urls,
@@ -48,8 +53,8 @@ export async function analyse(study: Study): Promise<void> {
       });
       const outcome = await handle.done;
       const result = outcome.status === "completed" ? (outcome.result ?? null) : null;
-      // Without a reviewed target, the Paper Analyst's own claim is sealed before any blind agent reads it.
-      if (!target && result?.status === "ready" && result.claim) sealFromClaim(study, result.claim);
+      // Without a reviewed target, the Paper Analyst's own claims are sealed before any blind agent reads it.
+      if (!target) sealFromClaims(study, usableClaims(result, ctx.paper.pages));
       if (result) {
         // Code reduces the handoff to the execution claim: never the value, tolerance, excerpt, page, or the analyst's prose.
         board.post({
@@ -102,6 +107,8 @@ export async function analyse(study: Study): Promise<void> {
       };
     }),
   ]);
+  study.claims = usableClaims(study.paperOut?.result ?? null, ctx.paper.pages);
+  useActiveClaim(study);
   if (ctx.sealedForScan && ctx.repository && !ctx.projection?.documentsWithheld.length && !target) {
     // The projection was built before the claim was sealed: rebuild it so documentation withholds the value too.
     await refreshProjection(ctx);

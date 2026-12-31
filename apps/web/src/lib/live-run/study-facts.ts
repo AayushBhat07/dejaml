@@ -65,6 +65,19 @@ export function applyStudyEvent(run: RunState, row: EventRow): void {
       failedStages.delete("reconciling");
       failedStages.delete("preparing");
       break;
+    case "next_claim":
+      // The study starts over with the paper's next claim: the last one's plan, packages and data no longer apply.
+      for (const stage of ["reconciling", "policy_review", "preparing", "executing"]) failedStages.delete(stage);
+      preparation.wheels = null;
+      preparation.dataset = null;
+      preparation.failure = null;
+      if (blinding.sealed)
+        blinding.sealed = {
+          ...blinding.sealed,
+          commitment: str(payload.commitment) ?? blinding.sealed.commitment,
+          metric: str(payload.metric) ?? blinding.sealed.metric,
+        };
+      break;
     case "lab_image_ready":
       preparation.image = str(payload.image);
       break;

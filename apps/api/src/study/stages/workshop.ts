@@ -6,6 +6,7 @@ import { launch } from "../agents.js";
 import { carriesTargetValue, sealedView, withhold } from "../blinding-session.js";
 import { executionClaim } from "../blinding.js";
 import { isDefaultCondition } from "../condition.js";
+import { activeClaim, replanNotes, replanReasons } from "../claims.js";
 import { checkExcerpt, reconcile } from "../contract.js";
 import { comparesCode, paperRuns, paperSettings, toleranceFor } from "../paper-code.js";
 import { replanGuidance } from "../replan.js";
@@ -25,9 +26,7 @@ import {
 
 /** The study is past its ordinary route: planning now happens in the online workshop. */
 export function inWorkshop(study: Study): boolean {
-  return study.stages
-    .transitions(study.runId)
-    .some((item) => item.stage === "reconciling" && item.to === "invalidated" && item.reason === "workshop_repair");
+  return replanReasons(study).includes("workshop_repair");
 }
 
 /**
@@ -60,7 +59,12 @@ export function enterWorkshop(study: Study): void {
     kind: "note",
     authorAgentId: null,
     authorRole: "system",
-    payload: withhold(study, { replan: "workshop_repair", guidance: blockers.join("; ").slice(0, 2_000), evidence: { blockers } }),
+    payload: withhold(study, {
+      replan: "workshop_repair",
+      claim: activeClaim(study),
+      guidance: blockers.join("; ").slice(0, 2_000),
+      evidence: { blockers },
+    }),
   });
   stages.invalidate(runId, "reconciling", "workshop_repair");
   stopReasons.length = 0;
@@ -77,10 +81,9 @@ export function enterWorkshop(study: Study): void {
 
 /** Why the ordinary route stopped, read from the board so that a restart keeps it. */
 function blockersOf(study: Study): string[] {
-  return study.board
-    .list(["note"])
-    .filter((entry) => entry.authorRole === "system" && entry.payload.replan === "workshop_repair")
-    .map((entry) => String(entry.payload.guidance));
+  return replanNotes(study)
+    .filter((payload) => payload.replan === "workshop_repair")
+    .map((payload) => String(payload.guidance));
 }
 
 function emptyRecord(study: Study, live: LiveWorkshop | null, reasons: string[]): WorkshopRecord {

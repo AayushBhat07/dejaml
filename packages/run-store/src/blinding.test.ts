@@ -62,6 +62,35 @@ describe("blinding ledger", () => {
     store.close();
   });
 
+  it("moves to the next sealed claim only while nothing ran officially, and only in the sealed order", () => {
+    const store = new RunStore();
+    const other = (value: number) => {
+      const text = JSON.stringify({ reportedValue: value });
+      return { canonical: text, commitment: sha256Hex(text) };
+    };
+    const [second, third] = [other(2), other(3)];
+    const { id } = store.createRun({});
+    store.blinding.seal(id, { canonical, commitment: sha256Hex(canonical), record: {}, fallbacks: [second, third] });
+    expect(store.blinding.records(id)[0]!.record.fallbackCommitments).toEqual([second.commitment, third.commitment]);
+    store.blinding.record(id, "agents_started");
+    expect(() => store.blinding.record(id, "next_claim", { commitment: third.commitment })).toThrow(BlindingIntegrityError);
+    store.blinding.record(id, "next_claim", { commitment: second.commitment });
+    expect(store.blinding.sealedTarget(id)).toMatchObject(second);
+    // A lab whose Engineer never started the official run does not count as a run.
+    store.blinding.record(id, "execution_completed", { round: 1, record: { officialRuns: 0 } });
+    store.blinding.record(id, "next_claim", { commitment: third.commitment });
+    expect(() => store.blinding.record(id, "next_claim", { commitment: third.commitment })).toThrow(BlindingIntegrityError);
+    store.close();
+
+    const ran = new RunStore();
+    const run = ran.createRun({}).id;
+    ran.blinding.seal(run, { canonical, commitment: sha256Hex(canonical), record: {}, fallbacks: [second] });
+    ran.blinding.record(run, "agents_started");
+    ran.blinding.record(run, "execution_completed", { round: 1, record: { officialRuns: 1 } });
+    expect(() => ran.blinding.record(run, "next_claim", { commitment: second.commitment })).toThrow(BlindingOrderError);
+    ran.close();
+  });
+
   it("refuses a commitment that is not the payload's hash, and any change to a recorded phase or the sealed target", () => {
     const store = new RunStore(join(dir, "runs.sqlite"));
     const { id } = store.createRun({});

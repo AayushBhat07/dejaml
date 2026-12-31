@@ -24,7 +24,7 @@ import {
 } from "./context.js";
 import type { PaperClaimResult, Plan, RepositoryMapping, Review } from "./roles.js";
 import type { ClaimTarget } from "./targets.js";
-import type { SettingCheck } from "./paper-code.js";
+import type { OpenClaim, OpenPaperClaimResult, SettingCheck } from "./paper-code.js";
 import type { WorkshopPort, WorkshopRecord } from "./workshop.js";
 import type { EngineerOutcome, StatusDecision } from "./verdict.js";
 
@@ -101,6 +101,11 @@ export type Study = {
   /** The number this study's condition shows the execution agents (null when blind), and the salt of its public hash. */
   shown: ShownTarget | null;
   shownSalt: string;
+  /** When this process opened the study; its time limit counts from here. */
+  readonly startedAt: number;
+  /** The claims this study may test, in rank order; one, unless an open paper offers fallbacks (6.21). */
+  claims: OpenClaim[];
+  /** Its claim is the one under study. */
   paperOut: PaperStageOutput | null;
   repoOut: RepositoryStageOutput | null;
   planOut: PlanStageOutput | null;
@@ -119,7 +124,12 @@ export type StudyConclusion = {
 
 export type StageOutput = Record<string, unknown>;
 
-export type PaperStageOutput = { agentId: string; status: string; reason: string | null; result: PaperClaimResult | null };
+export type PaperStageOutput = {
+  agentId: string;
+  status: string;
+  reason: string | null;
+  result: PaperClaimResult | OpenPaperClaimResult | null;
+};
 
 export type RepositoryStageOutput = {
   agentId: string;

@@ -57,6 +57,7 @@ export const RUN_EVENT_TYPES = [
   "mapping_completed",
   "metric_extracted",
   "model_connection",
+  "next_claim",
   "observation_locked",
   "official_run",
   "paper_rejected",

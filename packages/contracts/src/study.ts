@@ -86,6 +86,8 @@ export const StageRetryReasonSchema = z.enum([
   "plan_refused_replan",
   /** The ordinary route could not run an open paper; it is repaired once in the online workshop (6.14). */
   "workshop_repair",
+  /** The claim could not run before any official run; the study moves to the paper's next sealed claim (6.21). */
+  "next_claim",
   "transient_provider_error",
   "operator_request",
 ]);
