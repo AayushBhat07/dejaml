@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import type { ReplaySource } from "../lib/run-client";
+import { LINKS } from "../lib/site-links";
 import { SiteFooter } from "./SiteFooter";
 
 export function Shell({
@@ -31,6 +32,7 @@ export function Shell({
             <a href="/#results">Results</a>
             <a href="/#papers">Which papers work</a>
             <a href="/#questions">Questions</a>
+            <a href={LINKS.gallery}>Gallery</a>
             {studies ? <a href="/studies">Past studies</a> : null}
           </nav>
         )}
