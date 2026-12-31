@@ -3,7 +3,17 @@ import type { ReactNode } from "react";
 import type { ReplaySource } from "../lib/run-client";
 import { SiteFooter } from "./SiteFooter";
 
-export function Shell({ replay, wide = false, children }: { replay: ReplaySource | null; wide?: boolean; children: ReactNode }) {
+export function Shell({
+  replay,
+  wide = false,
+  studies = false,
+  children,
+}: {
+  replay: ReplaySource | null;
+  wide?: boolean;
+  /** Offer the past studies page. */ studies?: boolean;
+  children: ReactNode;
+}) {
   return (
     <div className="shell">
       <a className="skip-link" href="#content">
@@ -21,6 +31,7 @@ export function Shell({ replay, wide = false, children }: { replay: ReplaySource
             <a href="/#results">Results</a>
             <a href="/#papers">Which papers work</a>
             <a href="/#questions">Questions</a>
+            {studies ? <a href="/studies">Past studies</a> : null}
           </nav>
         )}
       </header>

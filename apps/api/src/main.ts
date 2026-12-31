@@ -10,6 +10,7 @@ import { DEFAULT_DATASET_POLICY, parseAllowedHosts } from "@dejaml/net-guard";
 import { DependencyPreparer, loadCompatibilityConstraints, loadPrepPolicy } from "@dejaml/prep";
 import { RunStore } from "@dejaml/run-store";
 
+import { createArxivFetcher } from "./arxiv.js";
 import { loadCases } from "./cases.js";
 import { DEFAULT_STUDY_RESOURCES } from "./pipeline.js";
 import { environmentSecrets, withSecrets } from "./boundaries.js";
@@ -125,6 +126,9 @@ const api = createApiServer({
             labTimeoutSeconds: number("DEJAML_COMMAND_TIMEOUT_SECONDS", 900),
           }),
         ),
+  arxiv: createArxivFetcher(),
+  // There are no accounts: only a server on this computer alone lists its studies unless the administrator says so.
+  pastStudies: process.env.DEJAML_PAST_STUDIES ? process.env.DEJAML_PAST_STUDIES === "1" : ["127.0.0.1", "::1", "localhost"].includes(host),
   labs,
   providers,
   cases: await loadCases(projectRoot),

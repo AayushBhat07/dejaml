@@ -53,6 +53,10 @@ export type ServerConfig = {
   reviewedCases?: ReviewedCase[];
   /** The server offers the free up-front runnability check (and refuses open studies it says won't run). */
   runnabilityCheck?: boolean;
+  /** The server fetches papers from arXiv links. */
+  arxivLinks?: boolean;
+  /** The server lists its studies (off on shared servers, which have no accounts). */
+  pastStudies?: boolean;
 };
 
 /** One signal from the up-front runnability check. */
@@ -77,7 +81,21 @@ export type RunnabilityReport = {
 export type ConnectionState = "connecting" | "live" | "reconnecting" | "closed";
 
 /** Public facts about a run that are not in its events (the uploaded file's name). */
-export type RunInfo = { fileName: string | null };
+export type RunInfo = { fileName: string | null; title?: string | null };
+
+/** One line of the past studies page; a value is present only after that study's own reveal. */
+export type PastStudy = {
+  runId: string;
+  title: string;
+  arxivId: string | null;
+  claim: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+  result: string | null;
+  comparison: { paper: number; observed: number; unit: string | null } | null;
+};
+
+export type PastStudiesPage = { studies: PastStudy[]; more: boolean };
 
 /** The report's blinding record: the sealed commitment and, once revealed, its verification. */
 export type ReportBlinding = {
@@ -180,6 +198,10 @@ export interface RunClient {
   config?(): Promise<ServerConfig | null>;
   /** The free up-front check of whether a paper is likely to run here (live mode). */
   checkRunnability?(paper: File, repositoryUrl?: string): Promise<RunnabilityReport>;
+  /** Downloads the paper an arXiv link names, through the server (live mode). */
+  arxivPaper?(link: string): Promise<File>;
+  /** The server's studies, newest first (live mode). */
+  pastStudies?(offset: number): Promise<PastStudiesPage>;
   /** Replays events after `afterSequence`, then streams new ones. Returns an unsubscribe function. */
   subscribe(runId: string, afterSequence: number, subscription: RunSubscription): () => void;
   cancel(runId: string): Promise<void>;
@@ -373,6 +395,26 @@ export class HttpRunClient implements RunClient {
     return (await response.json()) as RunnabilityReport;
   }
 
+  async arxivPaper(link: string): Promise<File> {
+    const response = await fetch(`${this.#base}/arxiv`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ link }),
+    });
+    if (!response.ok) {
+      const detail = (await response.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(detail?.error ?? `The paper could not be fetched (${response.status}).`);
+    }
+    const name = response.headers.get("x-dejaml-file-name") ?? "arxiv-paper.pdf";
+    return new File([await response.arrayBuffer()], name, { type: "application/pdf" });
+  }
+
+  async pastStudies(offset: number): Promise<PastStudiesPage> {
+    const response = await fetch(`${this.#base}/runs?offset=${offset}`);
+    if (!response.ok) throw new Error(`The studies could not be loaded (${response.status}).`);
+    return (await response.json()) as PastStudiesPage;
+  }
+
   async createRun(paper: File, options: StudyOptions = {}): Promise<RunHandle> {
     const body = new FormData();
     body.append("paper", paper, paper.name);
@@ -463,7 +505,8 @@ export class HttpRunClient implements RunClient {
     const response = await fetch(`${this.#base}/runs/${encodeURIComponent(runId)}`).catch(() => null);
     if (!response?.ok) return null;
     const snapshot = record(await response.json().catch(() => null));
-    return { fileName: text(record(snapshot.input).fileName) };
+    const input = record(snapshot.input);
+    return { fileName: text(input.fileName), title: text(input.title) };
   }
 
   async reportSummary(runId: string): Promise<ReportSummary | null> {

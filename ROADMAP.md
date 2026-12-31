@@ -185,6 +185,12 @@ An open paper that the ordinary route cannot run gets one repair in a throwaway 
 
 See `docs/phases/phase-06/subphase-06-14-online-workshop.md`.
 
+### 6.18 App polish — `DONE`
+
+A study can start from an arXiv link, past studies have their own page, and the browser can notify someone when their study ends.
+
+See `docs/phases/phase-06/subphase-06-18-app-polish.md`.
+
 ## Change rule
 
 If a completed sub-phase is later reverted or materially changed:

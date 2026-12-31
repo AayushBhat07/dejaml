@@ -35,6 +35,7 @@ pinned `dejaml/python-cpu:0.1.0` image, and the case dataset in
 | `DEJAML_WORKSHOP` | disabled | Set to `1` to let open papers that cannot run be repaired once in the online workshop, then measured offline ([design](../../docs/phases/phase-06/subphase-06-14-online-workshop.md)). |
 | `DEJAML_WORKSHOP_ALLOWED_HOSTS` | none | More sites the workshop may reach, by exact name. |
 | `DEJAML_RUNNABILITY_CHECK` | enabled | The free up-front runnability check (`POST /api/runnability`). Open studies it says won't run are refused with `422`. Set to `0` to turn it off. |
+| `DEJAML_PAST_STUDIES` | on for a loopback `HOST` | The list of every study here (`GET /api/runs`). There are no accounts, so a shared server keeps it off unless this is `1`; `0` always turns it off. |
 
 `GET /api/health` (loopback clients only) reports the platform and lab image readiness, and for each available
 provider its `id`, `kind`, `endpointHost`, `official`, `https` and `route`: `official` (the default
@@ -95,6 +96,8 @@ See `docs/runbooks/DEMO.md`.
 | Method and path | Result |
 | --- | --- |
 | `POST /api/runs` | Multipart upload with a `paper` field. `202 {runId}`; `413` over 20 MB; `415` not multipart; `409` while another study runs; `422` for an open study the runnability check says won't run. |
+| `GET /api/runs?offset=n` | 20 studies, newest first, with each one's verdict; the paper's value only after its reveal. `404` when the list is off. |
+| `POST /api/arxiv` | JSON `{link}` with an arXiv link or ID. `200` with the PDF. `400` for any other link, `404` when arXiv has no such paper, `429` while two fetches run. |
 | `POST /api/runnability` | Multipart `paper` and optional `repositoryUrl`. `200` with the runnability report (verdict, findings, signals). No model is called. `429` while two checks already run. |
 | `GET /api/runs/:id` | Run snapshot. |
 | `GET /api/runs/:id/events?after=n` | Server-sent events, replayed from sequence `n` (or `Last-Event-ID`), then live. |
