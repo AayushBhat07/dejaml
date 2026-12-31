@@ -103,6 +103,7 @@ See `docs/runbooks/DEMO.md`.
 | `GET /api/runs/:id/events?after=n` | Server-sent events, replayed from sequence `n` (or `Last-Event-ID`), then live. |
 | `POST /api/runs/:id/cancel` | `202` while running, `409` once finished. |
 | `GET /api/runs/:id/report` | JSON report download once the study finishes. |
+| `GET /api/runs/:id/working-copy` | Zip that runs the paper's code with one Docker command. `404` when the study measured nothing or its copy was deleted to make room. |
 | `GET /*` | Built web app with SPA fallback. |
 
 ## Pipeline

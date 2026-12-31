@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { buildPlatformSpec, RunEventSchema, type ExperimentPlan, type RunEvent } from "@dejaml/contracts";
@@ -20,6 +20,7 @@ import { DEFAULT_STUDY_RESOURCES } from "./pipeline.js";
 import type { RunnabilityChecker, RunnabilityReport } from "./runnability/check.js";
 import { createApiServer, recoverAfterRestart, type ApiServer } from "./server.js";
 import { type ClaimTarget, fixedLabImagePort, loadClaimTarget } from "./study/index.js";
+import { workingCopyPath } from "./study/working-copy.js";
 import { paperPdf, ScriptedModel, ScriptedRuntime, ScriptedStudyProvider, STAND_IN_IMAGE_ID, standInAcquire } from "./stand-ins.js";
 
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
@@ -202,6 +203,18 @@ describe("Run API", () => {
       expect(types).toContain(expected);
     }
     expect(types.indexOf("lab_engineer:lab_cleanup")).toBeGreaterThan(types.indexOf("result_verifier:comparison_completed"));
+
+    // A curated run saves no working copy; one that is there is served as a zip.
+    expect((await fetch(`${base}/api/runs/${runId}/working-copy`)).status).toBe(404);
+    const copy = workingCopyPath(join(work, "data"), runId);
+    await mkdir(dirname(copy), { recursive: true });
+    await writeFile(copy, "zip bytes");
+    const head = await fetch(`${base}/api/runs/${runId}/working-copy`, { method: "HEAD" });
+    expect([head.status, head.headers.get("content-length")]).toEqual([200, "9"]);
+    const download = await fetch(`${base}/api/runs/${runId}/working-copy`);
+    expect(download.headers.get("content-disposition")).toContain(`dejaml-working-copy-${runId}.zip`);
+    expect(await download.text()).toBe("zip bytes");
+    await rm(dirname(copy), { recursive: true });
 
     const snapshot = (await (await fetch(`${base}/api/runs/${runId}`)).json()) as { status: string };
     expect(snapshot.status).toBe("completed");

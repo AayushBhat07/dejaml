@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -16,6 +16,7 @@ import {
 } from "@dejaml/agent-runtime";
 import { buildPlatformSpec, type PaperDocument } from "@dejaml/contracts";
 import { LabManager } from "@dejaml/lab-manager";
+import { extractArchive } from "@dejaml/net-guard";
 import { buildRepositoryManifest, type RepositoryReceipt } from "@dejaml/repository-intake";
 import { BlindingOrderError, RunStore } from "@dejaml/run-store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -31,6 +32,7 @@ import { DEFAULT_CONDITION, NO_TUNING_RULE, type StudyCondition } from "./condit
 import type { MultiAgentResult } from "./report.js";
 import { runMultiAgentStudy } from "./study.js";
 import { type ClaimTarget, loadClaimTarget } from "./targets.js";
+import { workingCopyPath } from "./working-copy.js";
 import type { WorkshopPort } from "./workshop.js";
 
 /**
@@ -461,6 +463,7 @@ function fakeWorkshop(calls: string[]): WorkshopPort {
           };
           for (const dir of Object.values(dirs)) await mkdir(dir, { recursive: true });
           await writeFile(join(dirs.repositoryDir, "train.py"), "load('/workspace/case/data')\n");
+          await writeFile(join(dirs.dataDir, "gun.csv"), "x,y\n1,2\n");
           return dirs;
         },
         close: async () => {
@@ -593,6 +596,32 @@ describe("online workshop: an open paper the ordinary route cannot run", () => {
     const reviewer = provider.requests.filter((item) => item.role === "Independent Reviewer").at(-1)!.request;
     expect(JSON.stringify(reviewer.messages)).toContain("load('/workspace/case/data')");
     expect(reviewer.system).toMatch(/repaired in an online workshop/u);
+  });
+
+  it("saves a working copy with the authors' code, the fixes, the data and the approved command", async () => {
+    const { store, runId } = await study("workshop", { target: false, observedPercent: 31, workshop: fakeWorkshop([]) });
+    const out = join(work, "copy");
+    await extractArchive(await readFile(workingCopyPath(join(work, "data"), runId)), out);
+    const read = (path: string) => readFile(join(out, "sentinel-paper-working-copy", path), "utf8");
+    // The repaired file replaces the original; everything else is the authors' own, saved outputs included.
+    expect(await read("code/train.py")).toBe("load('/workspace/case/data')\n");
+    expect(await read("code/notebooks/eval.ipynb")).toContain('execution_count":3');
+    expect(await read("data/gun.csv")).toBe("x,y\n1,2\n");
+    expect(await read("requirements.txt")).toBe("numpy==2.1.0\n");
+    expect(await read("fixes/changes.patch")).toContain("+load('/workspace/case/data')");
+    expect(await read("fixes/setup-scripts.txt")).toContain("pip install numpy");
+    expect(await read("compose.yaml")).toContain('command: ["/workspace/case/work/.venv/bin/python", "train.py"]');
+    const readme = await read("README.md");
+    expect(readme).toContain(COMMIT);
+    expect(readme).toContain("| DéjàML | 0.31 |");
+    expect(readme).toContain("partially reproduced");
+    expect(readme).toContain("no licence file");
+    expect(store.listEvents(runId).find((event) => event.type === "working_copy")).toMatchObject({ status: "completed" });
+  });
+
+  it("saves no working copy when nothing was measured", async () => {
+    const { runId } = await study("workshop_blocked", { target: false, workshop: fakeWorkshop([]) });
+    await expect(stat(workingCopyPath(join(work, "data"), runId))).rejects.toThrow();
   });
 
   it("makes the agent declare every changed file", async () => {

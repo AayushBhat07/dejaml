@@ -52,8 +52,9 @@ const PAGES: Record<InfoPageId, { title: string; intro: ReactNode; sections: Arr
             <p>
               The file's name and size, the paper's arXiv title and number if it came from a link, what the agents read and wrote (which
               includes passages from your paper), the experiment's logs, and the report. These records stay until the person who runs this
-              server deletes them. There is no delete button yet, so ask them. The lab, and its copies of the code and data, are deleted
-              when the study ends.
+              server deletes them. There is no delete button yet, so ask them. The lab is deleted when the study ends. If the study measured
+              its result, a zip with the authors' code and the data is kept so that you can download it; the oldest of these are deleted
+              when they take more than 10 GB.
             </p>
           </>
         ),

@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "studies": [
+    {
+      "title": "Tabular Deep Learning vs Classical Machine Learning for Urban Land Cover Classification",
+      "authors": [
+        "Muntasir Tabasum",
+        "Tanpia Tasnim",
+        "Md. Ekramul Islam",
+        "Al Zadid Sultan Bin Habib"
+      ],
+      "year": 2026,
+      "arxivId": "2609.19010",
+      "runId": "run_168baafd-ce3b-42d7-87bd-21504134a2cb",
+      "verdict": "not_reproduced",
+      "addedAt": "2026-12-31T06:56:27.709Z"
+    },
+    {
+      "title": "ROCKET: Exceptionally fast and accurate time series classification using random convolutional kernels",
+      "authors": [
+        "Angus Dempster",
+        "François Petitjean",
+        "Geoffrey I. Webb"
+      ],
+      "year": 2019,
+      "arxivId": "1910.13051",
+      "runId": "run_d838f9c7-7267-4513-95b5-b76842d519d4",
+      "verdict": "not_reproduced",
+      "addedAt": "2026-12-31T06:56:28.417Z"
+    },
+    {
+      "title": "ROCKET: Exceptionally fast and accurate time series classification using random convolutional kernels",
+      "authors": [
+        "Angus Dempster",
+        "François Petitjean",
+        "Geoffrey I. Webb"
+      ],
+      "year": 2019,
+      "arxivId": "1910.13051",
+      "runId": "run_1a387043-36bb-403a-81f2-b8ae54a8e46f",
+      "verdict": "partially_reproduced",
+      "addedAt": "2026-12-31T06:56:29.452Z"
+    },
+    {
+      "title": "Fast, Accurate and Interpretable Time Series Classification Through Randomization",
+      "authors": [
+        "Nestor Cabello",
+        "Elham Naghizade",
+        "Jianzhong Qi",
+        "Lars Kulik"
+      ],
+      "year": 2021,
+      "arxivId": "2105.14876v1",
+      "runId": "run_a1fe5e96-6ebb-4e28-8765-774c980d1d0c",
+      "verdict": "partially_reproduced",
+      "addedAt": "2026-12-31T06:56:30.231Z"
+    },
+    {
+      "title": "Good Classification Measures and How to Find Them",
+      "authors": [
+        "Martijn Gösgens",
+        "Anton Zhiyanov",
+        "Alexey Tikhonov",
+        "Liudmila Prokhorenkova"
+      ],
+      "year": 2021,
+      "arxivId": "2201.09044",
+      "runId": "run_9ae593cb-8c9f-4bdc-baea-5518d18604b0",
+      "verdict": "partially_reproduced",
+      "addedAt": "2026-12-31T06:56:31.099Z"
+    },
+    {
+      "title": "pyts: A Python Package for Time Series Classification",
+      "authors": [
+        "Johann Faouzi",
+        "Hicham Janati"
+      ],
+      "year": 2020,
+      "arxivId": null,
+      "runId": "run_890835bd-508f-4792-bb9c-c5545cc2d40c",
+      "verdict": "partially_reproduced",
+      "addedAt": "2026-12-31T06:56:31.676Z"
+    },
+    {
+      "title": "A Geometric Method for Improved Uncertainty Estimation in Real-time",
+      "authors": [
+        "Gabriella Chouraqui",
+        "Liron Cohen",
+        "Gil Einziger",
+        "Liel Leman"
+      ],
+      "year": 2022,
+      "arxivId": "2206.11562v1",
+      "runId": "run_ca688711-f624-4c42-ae69-1a326342384b",
+      "verdict": "partially_reproduced",
+      "addedAt": "2026-12-31T06:56:32.480Z"
+    },
+    {
+      "title": "EVARS-GPR: EVent-triggered Augmented Refitting of Gaussian Process Regression for Seasonal Data",
+      "authors": [
+        "Florian Haselbeck",
+        "Dominik G. Grimm"
+      ],
+      "year": 2021,
+      "arxivId": "2107.02463",
+      "runId": "run_233dbcb5-6b2d-4f89-89dd-6a432874b386",
+      "verdict": "partially_reproduced",
+      "addedAt": "2026-12-31T06:56:33.594Z"
+    }
+  ]
+}

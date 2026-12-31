@@ -1,7 +1,9 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { readdir, readFile, rm, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, normalize, resolve, sep } from "node:path";
+import { pipeline } from "node:stream/promises";
 
 import {
   type ChatProvider,
@@ -22,6 +24,7 @@ import { listPastStudies } from "./past-studies.js";
 import { runStudy, type PipelineDependencies, type StudyReport } from "./pipeline.js";
 import type { RunnabilityChecker } from "./runnability/check.js";
 import { ChatStructuredClient } from "./structured.js";
+import { workingCopyPath } from "./study/working-copy.js";
 import {
   CASE_ID,
   type ClaimTarget,
@@ -555,7 +558,7 @@ export function createApiServer(options: ApiOptions): ApiServer {
       });
     }
 
-    const match = /^\/api\/runs\/([^/]+)(?:\/(events|cancel|report|audit))?$/u.exec(url.pathname);
+    const match = /^\/api\/runs\/([^/]+)(?:\/(events|cancel|report|audit|working-copy))?$/u.exec(url.pathname);
     if (match) {
       const runId = match[1] ?? "";
       if (!RUN_ID_PATTERN.test(runId)) throw new HttpError(404, "Run not found.");
@@ -586,6 +589,22 @@ export function createApiServer(options: ApiOptions): ApiServer {
           "content-length": Buffer.byteLength(text),
         });
         response.end(text);
+        return;
+      }
+      if (action === "working-copy" && (method === "GET" || method === "HEAD")) {
+        const path = workingCopyPath(options.workRoot, runId);
+        const info = await stat(path).catch(() => null);
+        if (!info) throw new HttpError(404, "This study has no working copy to download.");
+        response.writeHead(200, {
+          "content-type": "application/zip",
+          "content-disposition": `attachment; filename="dejaml-working-copy-${runId}.zip"`,
+          "content-length": info.size,
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+        });
+        if (method === "HEAD") response.end();
+        // A visitor who leaves mid-download is not an error.
+        else await pipeline(createReadStream(path), response).catch(() => undefined);
         return;
       }
       if (action === "audit" && method === "GET") {

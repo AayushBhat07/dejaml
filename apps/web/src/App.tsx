@@ -12,6 +12,7 @@ import {
   type RunClient,
   type RunInfo,
   type ServerConfig,
+  type WorkingCopy,
   type StudyOptions,
 } from "./lib/run-client";
 import { InfoPage, type InfoPageId } from "./screens/InfoPage";
@@ -121,6 +122,19 @@ export function App({ client: provided }: { client?: RunClient }) {
     };
   }, [client, runId, finished]);
 
+  const [workingCopy, setWorkingCopy] = useState<WorkingCopy | null>(null);
+  useEffect(() => {
+    setWorkingCopy(null);
+    if (!runId || !finished || !client.workingCopy) return;
+    let current = true;
+    void client.workingCopy(runId).then((value) => {
+      if (current) setWorkingCopy(value);
+    });
+    return () => {
+      current = false;
+    };
+  }, [client, runId, finished]);
+
   const start = async (paper: File, options: StudyOptions) => {
     const run = await client.createRun(paper, options);
     setLog(EMPTY_LOG);
@@ -191,6 +205,7 @@ export function App({ client: provided }: { client?: RunClient }) {
           info={info}
           reviewedCases={config?.reviewedCases ?? []}
           report={report}
+          workingCopy={workingCopy}
           replay={client.mode === "replay"}
           reportHref={client.reportUrl(runId)}
           onDownload={download}

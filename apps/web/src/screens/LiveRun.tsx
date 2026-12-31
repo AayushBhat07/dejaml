@@ -15,7 +15,7 @@ import { campusModel } from "../lib/campus";
 import { findingsFor } from "../lib/lab";
 import { FINISHED, useFinishAlert } from "../lib/finish-alert";
 import { analyzeRun } from "../lib/live-run";
-import type { ConnectionState, ReportSummary, ReviewedCase, RunInfo } from "../lib/run-client";
+import type { ConnectionState, ReportSummary, ReviewedCase, RunInfo, WorkingCopy } from "../lib/run-client";
 
 /**
  * Older recordings (made before studies were blinded) carry their comparison in
@@ -73,6 +73,7 @@ export function LiveRun({
   info = null,
   reviewedCases = [],
   report = null,
+  workingCopy = null,
   replay = false,
   reportHref,
   onDownload,
@@ -87,6 +88,7 @@ export function LiveRun({
   info?: RunInfo | null;
   reviewedCases?: readonly ReviewedCase[];
   report?: ReportSummary | null;
+  workingCopy?: WorkingCopy | null;
   replay?: boolean;
   reportHref: string | null;
   onDownload: () => void;
@@ -146,6 +148,7 @@ export function LiveRun({
     <Completion
       view={view}
       report={summary}
+      workingCopy={workingCopy}
       reportHref={reportHref}
       onDownload={onDownload}
       onNewStudy={onNewStudy}

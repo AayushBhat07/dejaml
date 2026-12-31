@@ -172,6 +172,9 @@ export type WorkshopSummary = {
   sites: Array<{ host: string; allowed: boolean; bytesDown: number }>;
 };
 
+/** A zip with the code, data, packages and command of a measured study. */
+export type WorkingCopy = { url: string; bytes: number };
+
 /** Where replayed events came from, so the UI can label them honestly. */
 export type ReplaySource = { kind: "prepared" } | { kind: "recorded"; runId: string; recordedAt: string };
 
@@ -211,6 +214,8 @@ export interface RunClient {
   runInfo?(runId: string): Promise<RunInfo | null>;
   /** Reads the finished study's report for the completion section (live mode). */
   reportSummary?(runId: string): Promise<ReportSummary | null>;
+  /** The finished study's downloadable working copy, or null when it has none (live mode). */
+  workingCopy?(runId: string): Promise<WorkingCopy | null>;
 }
 
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" ? (value as Record<string, unknown>) : {});
@@ -517,6 +522,12 @@ export class HttpRunClient implements RunClient {
       if (response?.status !== 409 || attempt === REPORT_ATTEMPTS) return null;
       await new Promise((resolve) => setTimeout(resolve, REPORT_RETRY_MS));
     }
+  }
+
+  async workingCopy(runId: string): Promise<WorkingCopy | null> {
+    const url = `${this.#base}/runs/${encodeURIComponent(runId)}/working-copy`;
+    const response = await fetch(url, { method: "HEAD" }).catch(() => null);
+    return response?.ok ? { url, bytes: Number(response.headers.get("content-length") ?? 0) } : null;
   }
 }
 

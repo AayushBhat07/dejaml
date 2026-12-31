@@ -9,6 +9,11 @@ in [docs/phases/](docs/phases/).
 
 ### Added
 
+- Download a working copy of a measured study: a zip with the authors' code, the
+  repairs, the data and pinned packages, run by one Docker command.
+- Public gallery on the site (`site/gallery/`), filled with
+  `npm run gallery:export -w @dejaml/api`, which refuses unrevealed or unproven
+  studies and takes out private details. It starts with eight studies.
 - Start a study from an arXiv link, a past studies page (`/studies`, on by default
   only on a loopback server), and an optional browser notification when a study ends.
 - Start page under the upload form: how a study works, real results beside

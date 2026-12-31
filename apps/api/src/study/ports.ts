@@ -239,12 +239,14 @@ export function readinessLabImagePort(input: { readiness: ImageReadiness; lock: 
           contextDir: input.contextDir,
         });
         const ready = await input.readiness.ensure(request, signal);
+        const base = request.build?.buildArgs?.PYTHON_BASE;
         return {
           name: ready.reference,
           imageId: ready.imageId,
           digest: ready.digest,
           containerPlatform: ready.platform,
           python: ready.python ?? platform.python.version,
+          ...(base ? { base } : {}),
         };
       } catch (error) {
         if (error instanceof ImageNotReadyError) {

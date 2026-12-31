@@ -80,28 +80,57 @@ export function readAbstractPage(html: string, requested: string): { id: string;
   return { id: requested === base && version ? `${base}${version}` : requested, title: title.slice(0, MAX_TITLE_CHARS) };
 }
 
+/** The authors and first year in the paper's abstract page, for the gallery's index. */
+export function readAbstractCredits(html: string): { authors: string[]; year: number | null } {
+  const authors = [...html.matchAll(/<meta name="citation_author" content="([^"]*)"/gu)].map((match) => {
+    const [last, first] = decode(match[1]!).split(/,\s*/u);
+    return [first, last].filter(Boolean).join(" ").replace(/\s+/gu, " ").trim();
+  });
+  const year = /<meta name="citation_date" content="(\d{4})/u.exec(html)?.[1];
+  return { authors: authors.filter(Boolean), year: year ? Number(year) : null };
+}
+
+/** A paper's title, authors and year from its arXiv abstract page; null when arXiv cannot be read. */
+export async function fetchArxivCredits(id: string): Promise<{ title: string; authors: string[]; year: number | null } | null> {
+  const folder = await mkdtemp(join(tmpdir(), "dejaml-arxiv-"));
+  try {
+    const html = (await download({}, folder, `${ARXIV}/abs/${id}`, "abstract.html", 2 * 1024 * 1024, 8_000)).toString("utf8");
+    const page = readAbstractPage(html, id);
+    return page && { title: page.title, ...readAbstractCredits(html) };
+  } catch {
+    return null;
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
+type Seams = Pick<SafeDownloadOptions, "transport" | "resolver" | "addressPolicy">;
+
+async function download(
+  options: Seams & { signal?: AbortSignal },
+  folder: string,
+  url: string,
+  name: string,
+  maxBytes: number,
+  timeoutMs: number,
+): Promise<Buffer> {
+  const destinationFile = join(folder, name);
+  await safeDownload({ ...options, url, destinationFile, policy: { allowedHosts: ALLOWED_HOSTS, maxRedirects: 3, maxBytes, timeoutMs } });
+  return readFile(destinationFile);
+}
+
 /** Downloads papers from arXiv under the same guarded download as datasets: https, two hosts, size and time limits. */
-export function createArxivFetcher(seams: Pick<SafeDownloadOptions, "transport" | "resolver" | "addressPolicy"> = {}): ArxivFetcher {
+export function createArxivFetcher(seams: Seams = {}): ArxivFetcher {
   return async (id, signal) => {
     const folder = await mkdtemp(join(tmpdir(), "dejaml-arxiv-"));
-    const download = async (url: string, name: string, maxBytes: number, timeoutMs: number): Promise<Buffer> => {
-      const destinationFile = join(folder, name);
-      await safeDownload({
-        ...seams,
-        url,
-        destinationFile,
-        policy: { allowedHosts: ALLOWED_HOSTS, maxRedirects: 3, maxBytes, timeoutMs },
-        ...(signal ? { signal } : {}),
-      });
-      return readFile(destinationFile);
-    };
+    const options = { ...seams, ...(signal ? { signal } : {}) };
     try {
       // The title is a convenience: without it the paper goes by its ID.
-      const entry = await download(`${ARXIV}/abs/${id}`, "abstract.html", 2 * 1024 * 1024, 8_000)
+      const entry = await download(options, folder, `${ARXIV}/abs/${id}`, "abstract.html", 2 * 1024 * 1024, 8_000)
         .then((body) => readAbstractPage(body.toString("utf8"), id))
         .catch(() => null);
       const exact = entry?.id ?? id;
-      const data = await download(`${ARXIV}/pdf/${exact}`, "paper.pdf", MAX_PDF_BYTES, 60_000);
+      const data = await download(options, folder, `${ARXIV}/pdf/${exact}`, "paper.pdf", MAX_PDF_BYTES, 60_000);
       if (!data.subarray(0, 1024).includes("%PDF-")) throw new ArxivError("unavailable", "arXiv did not return a PDF for this paper.");
       return { id: exact, title: entry?.title ?? null, fileName: `arXiv-${exact.replaceAll("/", "-")}.pdf`, data: new Uint8Array(data) };
     } catch (error) {

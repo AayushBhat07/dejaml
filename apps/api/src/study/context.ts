@@ -142,7 +142,15 @@ export type DependencyPort = {
   release(prepared: PreparedDependencies): Promise<{ removed: boolean }>;
 };
 
-export type LabImage = { name: string; imageId: string; digest: string | null; containerPlatform: ContainerPlatform; python: string };
+export type LabImage = {
+  name: string;
+  imageId: string;
+  digest: string | null;
+  containerPlatform: ContainerPlatform;
+  python: string;
+  /** The public, digest-pinned Python image it was built from; absent for a pre-built image. */
+  base?: string;
+};
 
 export type LabImagePort = {
   /** Resolves (inspects, pulls, or builds) the lab image for the platform; throws PreparationFailure with outcome `failed`. */

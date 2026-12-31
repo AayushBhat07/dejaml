@@ -177,7 +177,10 @@ describe("live mode", () => {
       reviews: [{ engineer: "engineer-1", verdict: "approve", equivalence: "equivalent", summary: null, concerns: [] }],
     };
     const reportSummary = vi.fn(async () => report);
-    const live = scriptedLiveClient({ reportSummary });
+    const live = scriptedLiveClient({
+      reportSummary,
+      workingCopy: async (runId) => ({ url: `/api/runs/${runId}/working-copy`, bytes: 3 * 1_048_576 }),
+    });
     render(<App client={live.client} />);
     await live.emit(studyEvents.slice(0, 50));
     // A reconnect that replays from an older cursor: duplicates, out of order.
@@ -195,6 +198,8 @@ describe("live mode", () => {
     expect(reportSummary).toHaveBeenCalledWith(studyEvents[0]!.runId);
     expect(screen.getByTestId("connection-status").textContent).toBe("Connected");
     expect(screen.getByRole("link", { name: "Download report" }).getAttribute("href")).toBe(`/api/runs/${studyEvents[0]!.runId}/report`);
+    expect((await screen.findByRole("link", { name: "Download working copy" })).getAttribute("href")).toMatch(/working-copy$/u);
+    expect(screen.getByTestId("working-copy").textContent).toContain("3.0 MB");
 
     fireEvent.click(screen.getByRole("button", { name: "New study" }));
     expect(screen.getByRole("heading", { name: "New study" })).toBeTruthy();

@@ -96,6 +96,7 @@ export const RUN_EVENT_TYPES = [
   "study_team",
   "target_revealed",
   "target_sealed",
+  "working_copy",
   "workshop_command",
   "workshop_frozen",
   "workshop_opened",

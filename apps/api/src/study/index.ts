@@ -16,3 +16,4 @@ export * from "./cleanup.js";
 export * from "./report.js";
 export * from "./state.js";
 export * from "./workshop.js";
+export { workingCopyPath } from "./working-copy.js";
