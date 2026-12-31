@@ -340,6 +340,17 @@ describe("reviewed cases", () => {
     return live;
   }
 
+  it("says so when a matched paper is started without its reviewed case", async () => {
+    const createRun = vi.fn<RunClient["createRun"]>(async () => ({ runId: "run_created" }));
+    await renderWithCases(createRun);
+    await choosePaper(reviewedPaper);
+    fireEvent.change(screen.getByLabelText("Case"), { target: { value: "" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Start study" }));
+    });
+    expect(createRun.mock.calls[0]![1]).toMatchObject({ reviewedCaseId: "none" });
+  });
+
   it("matches the uploaded PDF to its reviewed case by SHA-256, shows the claim, and sends only the case id", async () => {
     const createRun = vi.fn<RunClient["createRun"]>(async () => ({ runId: "run_created" }));
     await renderWithCases(createRun);

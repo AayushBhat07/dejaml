@@ -152,9 +152,11 @@ export function NewStudy({
         ...(live && provider ? { model: { providerId: provider.id, model: modelName } } : {}),
         ...(live && chosen
           ? { reviewedCaseId: chosen.caseId }
-          : !chosen && repositoryUrl.trim()
-            ? { repositoryUrl: repositoryUrl.trim() }
-            : {}),
+          : {
+              // Without it the server would match this PDF to its reviewed case again.
+              ...(live && matched ? { reviewedCaseId: "none" } : {}),
+              ...(repositoryUrl.trim() ? { repositoryUrl: repositoryUrl.trim() } : {}),
+            }),
       });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "The study could not be started.");

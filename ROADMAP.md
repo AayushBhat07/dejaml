@@ -179,6 +179,12 @@ Before any model is called, a free static check reads the PDF and the pinned rep
 
 See `docs/phases/phase-06/subphase-06-12-runnability-check.md`.
 
+### 6.14 Online workshop — `IN PROGRESS`
+
+An open paper that the ordinary route cannot run gets one repair in a throwaway online sandbox with a fixed, logged list of sites. Allowed: package versions, paths, outdated library calls, GPU to CPU, data location, saving the metric. The repaired code, data and environment are frozen by hash and measured once in the offline lab; the blind Reviewer judges the full diff, and the verdict is at most partially reproduced. Success test: rerun the nine open papers tried so far and get a measured number for at least five; under four means rethinking the approach.
+
+See `docs/phases/phase-06/subphase-06-14-online-workshop.md`.
+
 ## Change rule
 
 If a completed sub-phase is later reverted or materially changed:

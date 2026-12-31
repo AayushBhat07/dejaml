@@ -302,10 +302,13 @@ export function createApiServer(options: ApiOptions): ApiServer {
     // one server-reviewed case matches the uploaded paper byte for byte. The
     // target contents still come only from the server registry. This keeps an
     // older or stale browser from accidentally launching an open study for a
-    // paper that already has a reviewed execution contract.
+    // paper that already has a reviewed execution contract. "none" is the
+    // person's explicit choice to let the agents pick the claim.
     const uploadSha256 = createHash("sha256").update(upload.data).digest("hex");
     let caseId = upload.field("reviewedCaseId");
-    if (caseId === null) {
+    if (caseId === "none") {
+      caseId = null;
+    } else if (caseId === null) {
       const matches = [...(options.reviewedTargets?.values() ?? [])].filter((item) => item.paper.sha256 === uploadSha256);
       if (matches.length === 1) caseId = matches[0]!.caseId;
       if (matches.length > 1) {

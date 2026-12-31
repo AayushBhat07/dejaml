@@ -42,6 +42,9 @@ export const ROLE_CAPABILITIES: Record<AgentRole, readonly string[]> = {
     "repo_search",
     "dependency_discover",
     "dependency_check",
+    // Granted only while the online workshop is open (6.14).
+    "workshop_run",
+    "workshop_trial",
   ],
   lab_engineer: [
     "board_read",

@@ -20,6 +20,7 @@ import type { z } from "zod";
 import type { SealedTarget } from "./blinding.js";
 import type { StudyCondition } from "./condition.js";
 import type { Projection } from "./projection.js";
+import type { FrozenRepair, LiveWorkshop, WorkshopPort } from "./workshop.js";
 
 export type ResourceBudget = z.infer<typeof ResourceBudgetSchema>;
 
@@ -29,6 +30,8 @@ export const LAB_LAYOUT = {
   repoDir: "repo",
   wheelsDir: "wheels",
   dataDir: "data",
+  /** A frozen workshop environment, copied to `venv` before the run (6.14). */
+  environmentDir: "environment",
   scratchDir: "work",
   artifactsDir: "artifacts",
   /** Writable copy of the checkout, made by the orchestrator when the plan asks for it. */
@@ -237,6 +240,8 @@ export type LaunchOptions<T> = {
   schema: z.ZodType<T>;
   parentAgentId?: string | null;
   idSalt?: string | number;
+  /** Launches the Planner as the online workshop's repair agent, with that role's tools and limits (6.14). */
+  workshop?: Pick<WorkshopPort, "maxInputTokens" | "maxMinutes">;
 };
 
 export type StudyContext = {
@@ -272,6 +277,10 @@ export type StudyContext = {
   planDigest: string | null;
   prepared: PreparedDependencies | null;
   datasets: AcquiredDataset[];
+  /** The open online workshop, only while its agent works. */
+  workshop: LiveWorkshop | null;
+  /** The frozen result of the workshop; labs mount it instead of the projection. */
+  repaired: FrozenRepair | null;
   labsByAgent: Map<string, EngineerLab>;
   exports: Map<string, ExportedArtifact[]>;
   /** The only way to start an agent: it applies the study's condition, limits and provider. */

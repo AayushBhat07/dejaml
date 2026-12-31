@@ -31,6 +31,7 @@ import {
   checkTargetPaper,
   type ClaimTarget,
   type DatasetPort,
+  type WorkshopPort,
   type DependencyPort,
   type BlindingProofCheck,
   type LabImagePort,
@@ -74,6 +75,8 @@ export type MultiAgentOptions = {
   images: LabImagePort;
   /** Trust zone 4; null disables dataset downloads. */
   datasets: DatasetPort | null;
+  /** The online workshop for open papers the ordinary route cannot run (6.14); absent or null turns it off. */
+  workshop?: WorkshopPort | null;
   config: Omit<StudyConfig, "provider">;
   leakCheck?: LeakCheck;
   /** Records or replays each study's agent sessions (sub-phase 6.9). */
@@ -562,6 +565,7 @@ export async function runStudy(
         dependencies: options.dependencies,
         images: options.images,
         datasets: options.datasets,
+        workshop: options.workshop ?? null,
         config: { ...options.config, provider: agents.selection },
         chatProvider: agents.provider,
         workRoot: deps.workRoot,

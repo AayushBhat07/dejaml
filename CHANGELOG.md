@@ -14,6 +14,11 @@ in [docs/phases/](docs/phases/).
   footer, and privacy, terms and page-not-found pages.
 - Detailed exploded lab drawing. Picking a layer numbers its parts and explains
   each one.
+- Online workshop for papers without a reviewed case (`DEJAML_WORKSHOP=1`, off by
+  default): when the ordinary route cannot run a paper, one agent repairs it in
+  a throwaway sandbox that reaches only listed sites. The code, data and
+  environment are frozen by hash, measured once in the offline lab, and judged
+  by the blind Reviewer from the full diff. At most _Partially reproduced_.
 - Exploded lab interface: New Study and the live run are built around a line
   drawing of the disposable lab whose layers follow the study's own events. It
   is the default study view; the Research Campus and Dashboard stay available.
@@ -37,6 +42,30 @@ in [docs/phases/](docs/phases/).
 
 ### Fixed
 
+- Open papers wrongly refused: GitHub links without `https://`, links broken at
+  a hyphen, decimals extracted as `71 . 9`, and a "won't run" verdict caused
+  only by a JSON file that names a very large dataset. The authors' own
+  repository now ranks above one they cite more often.
+- Choosing "None: the agents choose the claim" for a paper with a reviewed case
+  started the reviewed case anyway.
+- Searching one file in the lab always answered "no matches", and a long evidence
+  board lost its newest entries when an agent read it whole.
+- Repeat runs start from the prepared lab again. Files left by the first run could
+  make every repeat stop, and the result page did not say that repeats had failed.
+- A paper value that the PDF splits (`0 . 98`) is now withheld from blinded agents and
+  accepted as a quote. An agent that uses up its tool calls can still hand in its answer.
+- A paper is no longer refused for ImageNet when its code only reads small result
+  files that the repository ships in a folder of that name.
+- The result page showed no measured values until a reload when it asked for the
+  report just before it was saved. The Supervisor is now told about the repeat runs.
+- A wrapper could redo part of the authors' code without the page saying so. The
+  blind Reviewer now lists every such part, the result shows it, and the verdict
+  stays at most partially reproduced.
+- A repository link that the PDF splits (`https: //github.com/…`) is found again.
+  The up-front check also recognises the authors' own repository in a footnote.
+- Every script the online workshop runs is kept in the report and shown to the blind
+  Reviewer, so how the data was fetched and converted can be checked.
+- The Lab Engineer can read a workshop's code changes on the evidence board.
 - A research condition was dropped for papers without a reviewed case, so a
   sighted or open-lab request ran as the normal blinded study. Conditions are
   now refused when autonomous studies are off.

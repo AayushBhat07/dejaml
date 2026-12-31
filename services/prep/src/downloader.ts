@@ -9,6 +9,7 @@ import { DockerCliRuntime } from "@dejaml/lab-manager";
 import { acceleratorError, findAcceleratorPackages, findAcceleratorRequirements } from "./accelerator.js";
 import { validateConstraints, type ValidatedConstraint } from "./constraints.js";
 import { PrepError, type PrepCleanupReceipt } from "./errors.js";
+import { PROXY_ALIAS, PROXY_PORT } from "./egress.js";
 import { selectPrepIdentity, type PrepContainerIdentity } from "./identity.js";
 import { DockerPrepImageProvider } from "./image.js";
 import { pipInvocation } from "./pip-entry.js";
@@ -30,7 +31,7 @@ import type {
 import { classifyPipFailure, parsePipReport, ResolvedPackageSchema, tail, type ProxyLogEntry, type ResolvedPackage } from "./report.js";
 import { parseRequirementLine, type ParsedRequirement } from "./requirements.js";
 import { ResolverSelector } from "./resolver-selection.js";
-import { PrepSandbox, PROXY_ALIAS, PROXY_PORT } from "./sandbox.js";
+import { PrepSandbox } from "./sandbox.js";
 import { assertFreeSpace, defaultFreeSpaceProbe, type FreeSpaceProbe } from "./space.js";
 import { assertWheelsMatchPlatform, wheelPlatformTags } from "./target.js";
 import { hexId, type Topology } from "./topology.js";

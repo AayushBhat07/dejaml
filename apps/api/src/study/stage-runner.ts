@@ -1,3 +1,5 @@
+import { ZodError } from "zod";
+
 import { type RunStatus, type StageRetryReason, WORK_STAGES, type WorkStage } from "@dejaml/contracts";
 
 import type { StageOutput, Study } from "./state.js";
@@ -37,6 +39,8 @@ export class StudyCancelled extends Error {
 }
 
 export function errorText(error: unknown): string {
+  // A schema error's message is a JSON dump; say which value is wrong instead.
+  if (error instanceof ZodError) return error.issues.map((issue) => `${issue.path.join(".") || "value"}: ${issue.message}`).join("; ");
   return error instanceof Error ? error.message : String(error);
 }
 
@@ -80,16 +84,18 @@ export async function runStage<T extends StageOutput>(
     authorRole: "system",
     payload: { stage, status: "started", attempt: claim.record.attempt, retryReason: claim.record.retryReason },
   });
-  event(
-    "stage_started",
-    "started",
-    `Stage ${stage.replaceAll("_", " ")} started${claim.record.retryReason ? ` (retry: ${claim.record.retryReason.replaceAll("_", " ")})` : ""}`,
-    {
-      stage,
-      attempt: claim.record.attempt,
-      retryReason: claim.record.retryReason,
-    },
-  );
+  if (options.skip) event("stage_skipped", "progress", `Stage ${stage.replaceAll("_", " ")} skipped`, { stage });
+  else
+    event(
+      "stage_started",
+      "started",
+      `Stage ${stage.replaceAll("_", " ")} started${claim.record.retryReason ? ` (retry: ${claim.record.retryReason.replaceAll("_", " ")})` : ""}`,
+      {
+        stage,
+        attempt: claim.record.attempt,
+        retryReason: claim.record.retryReason,
+      },
+    );
   const renew = setInterval(() => {
     try {
       stages.renew(runId, stage, owner, STAGE_LEASE_MS);
@@ -115,6 +121,8 @@ export async function runStage<T extends StageOutput>(
     } catch {
       // Already ended.
     }
+    if (!study.signal.aborted)
+      event("stage_failed", "failed", `Stage ${stage.replaceAll("_", " ")} failed: ${errorText(error).slice(0, 300)}`, { stage });
     board.post({
       kind: "stage",
       authorAgentId: null,

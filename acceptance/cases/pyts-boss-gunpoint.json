@@ -158,7 +158,8 @@
       ],
       "concerns": [
         "an adapter selects GunPoint only"
-      ]
+      ],
+      "rewrittenCode": []
     }
   }
 }

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { PaperDocument } from "@dejaml/contracts";
+import type { PaperDocument, RepositoryCandidate } from "@dejaml/contracts";
 import { ingestPdf, PaperIntakeError } from "@dejaml/paper-intake";
 import { discoverDependencies } from "@dejaml/prep";
 import {
@@ -99,6 +99,30 @@ function finish(
   };
 }
 
+/** Phrases a paper uses next to its own code, as opposed to code it cites. */
+const OWN_CODE =
+  /\b(our (code|implementation)|(code|implementation|source)\b[^.]{0,60}\b((is |are )?(publicly )?(available|released)|can be found))/iu;
+
+/** "The code for our experiments can be found on GitHub.⁵ … ⁵ https://github.com/…": the phrase points at the link through its footnote number. */
+function ownFootnote(before: string): boolean {
+  const note = /(?:^|\s)(\d{1,2}) ?(?:https?:\s?\/\/)?(?:www\.)?$/iu.exec(before)?.[1];
+  return (
+    note !== undefined &&
+    new RegExp(`${OWN_CODE.source}[^.]{0,60}\\.? ?${note}(?!\\d)`, "iu").test(before.slice(0, before.lastIndexOf(note)))
+  );
+}
+
+/** The authors' own repository first (named next to "our code is available"), then the most cited. */
+export function rankCandidates(paper: PaperDocument, candidates: RepositoryCandidate[]): RepositoryCandidate[] {
+  const own = (candidate: RepositoryCandidate): boolean =>
+    candidate.occurrences.some(({ pageNumber }) => {
+      const text = paper.pages.find((page) => page.pageNumber === pageNumber)?.text.replace(/\s+/gu, " ") ?? "";
+      const at = text.toLowerCase().indexOf(`github.com/${candidate.owner}/${candidate.name}`.toLowerCase());
+      return at >= 0 && (OWN_CODE.test(text.slice(Math.max(0, at - 160), at)) || ownFootnote(text.slice(0, at)));
+    });
+  return [...candidates].sort((a, b) => Number(own(b)) - Number(own(a)) || b.occurrences.length - a.occurrences.length);
+}
+
 /**
  * Runs the up-front check: reads the PDF, finds the repository (the form's URL
  * wins over links in the paper), pins and fetches it the same guarded way a
@@ -142,7 +166,7 @@ export async function checkRunnability(input: RunnabilityInput, dependencies: Ru
       return finish(findings, { paper: paperInfo, repository: null, signals: null }, now);
     }
   } else {
-    const candidates = discoverGithubRepositories(paper).sort((a, b) => b.occurrences.length - a.occurrences.length);
+    const candidates = rankCandidates(paper, discoverGithubRepositories(paper));
     if (candidates.length === 0) {
       findings.push({
         id: "repository",
@@ -159,7 +183,7 @@ export async function checkRunnability(input: RunnabilityInput, dependencies: Ru
         id: "repository",
         label: "Repository",
         status: "warn",
-        detail: `The paper links ${candidates.length} repositories; this check looked at the most-cited one. Name the right one in the repository field if it differs.`,
+        detail: `The paper links ${candidates.length} repositories; this check looked at the one the paper presents as its own, else the most cited. Name the right one in the repository field if it differs.`,
         evidence: candidates.map((item) => `${item.repositoryUrl} (page ${item.occurrences.map((o) => o.pageNumber).join(", ")})`),
       });
     }

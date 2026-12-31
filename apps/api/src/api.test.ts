@@ -413,6 +413,22 @@ describe("Run API", () => {
     return new Map([[target.caseId, target]]);
   }
 
+  it("runs an open study of a reviewed paper only when the person explicitly chose no case", async () => {
+    const paper = await paperPdf(true, "https://github.com/example/new-paper");
+    await startServer({
+      autonomous: true,
+      repositoryUrl: "https://github.com/example/new-paper",
+      commitSha: "7f8b1c4cbe5b4caf2f6cc8bc0d6fc31ce2f6bd71",
+      reviewedTargets: await fixtureTarget(paper),
+    });
+    const response = await upload(paper, "paper.pdf", { reviewedCaseId: "none" });
+    expect(response.status).toBe(202);
+    const { runId } = (await response.json()) as { runId: string };
+    await api.idle();
+    const report = (await (await fetch(`${base}/api/runs/${runId}/report`)).json()) as StudyReport;
+    expect(report.study!.reviewedTarget).toBeNull();
+  });
+
   it("automatically binds an exact reviewed-paper hash to its target, with every agent still independent", async () => {
     const paper = await paperPdf(false);
     const targets = await fixtureTarget(paper);

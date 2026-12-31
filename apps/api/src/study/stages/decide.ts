@@ -19,7 +19,18 @@ export async function concludeStudy(study: Study): Promise<StudyConclusion> {
       stage: "deciding",
       label: "supervisor-verdict",
       objective: "Propose the final status the evidence supports.",
-      inputs: { resultKind: "verdict", computedStatus: computed.status, reasons: computed.reasons },
+      inputs: {
+        resultKind: "verdict",
+        computedStatus: computed.status,
+        reasons: computed.reasons,
+        // Code runs the repeats and the board has no entry for them, so without this the Supervisor counts one run.
+        measuredRuns: (study.execOut?.engineers ?? []).map((engineer) => ({
+          engineer: engineer.label,
+          officialRun: { receiptId: engineer.official?.receiptId ?? null, value: engineer.value },
+          repeatRuns: (engineer.repeats ?? []).map(({ receiptId, value, problem }) => ({ receiptId, value, problem })),
+          repeatsSkipped: engineer.repeatsSkipped ?? null,
+        })),
+      },
       schema: SupervisorVerdictSchema,
     });
     const outcome = await handle.done;
@@ -76,6 +87,7 @@ export function decide(study: Study, isCancelled: boolean): StatusDecision {
     contract: ctx.contract,
     revealed: comparisonTarget,
     adapter: Boolean(study.planOut?.plan?.adapter),
+    repaired: study.planOut?.workshop?.outcome === "frozen" ? (study.planOut.workshop.files.length ? "code" : "setup") : null,
     outcomes: engineers,
     engineersLaunched: engineers.length,
   });

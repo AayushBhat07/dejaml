@@ -118,10 +118,14 @@ export type ReportSummary = {
   checks: Array<{ name: string; passed: boolean; explanation: string }>;
   hypotheses: string[];
   reviews: Array<{ engineer: string; verdict: string; equivalence: string | null; summary: string | null; concerns: string[] }>;
+  /** Parts of the authors' code that this run's wrapper redid instead of calling, in the Reviewer's words; absent in older reports. */
+  rewrittenCode?: string[];
   /** What the study cost and how long it took (#16); absent in older reports. */
   costTime?: CostTime | null;
   /** The representative engineer's runs of the approved command and their 95% prediction interval (#12). */
   runs?: RunSpreadSummary | null;
+  /** What the online workshop changed, when the study needed one (6.14). */
+  workshop?: WorkshopSummary | null;
 };
 
 export type CostTime = {
@@ -134,7 +138,21 @@ export type CostTime = {
   modelCalls: number;
 };
 
-export type RunSpreadSummary = { values: number[]; mean: number | null; halfWidth: number | null };
+export type RunSpreadSummary = { values: number[]; mean: number | null; halfWidth: number | null; failed?: number };
+
+export type WorkshopSummary = {
+  outcome: string;
+  reasons: string[];
+  summary: string | null;
+  changes: Array<{ path: string; kind: string; what: string; why: string }>;
+  diff: string;
+  scripts?: Array<{ purpose: string; exitCode: number | null; script: string }>;
+  modelFiles: string[];
+  packages: number;
+  dataFiles: number;
+  dataBytes: number;
+  sites: Array<{ host: string; allowed: boolean; bytesDown: number }>;
+};
 
 /** Where replayed events came from, so the UI can label them honestly. */
 export type ReplaySource = { kind: "prepared" } | { kind: "recorded"; runId: string; recordedAt: string };
@@ -249,6 +267,8 @@ export function summarizeReport(raw: unknown): ReportSummary | null {
     ),
     costTime: costTimeFrom(study),
     runs: runsFrom(result),
+    workshop: workshopFrom(record(study.workshop)),
+    rewrittenCode: [...new Set(engineers.flatMap((engineer) => texts(record(engineer.review).rewrittenCode)))],
     reviews: engineers.flatMap((engineer) => {
       const review = record(engineer.review);
       if (typeof review.verdict !== "string") return [];
@@ -280,18 +300,54 @@ function costTimeFrom(study: Record<string, unknown>): CostTime | null {
   };
 }
 
+function workshopFrom(workshop: Record<string, unknown>): WorkshopSummary | null {
+  const outcome = text(workshop.outcome);
+  if (!outcome) return null;
+  const list = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.map(record) : []);
+  const data = record(workshop.data);
+  return {
+    outcome,
+    reasons: texts(workshop.reasons),
+    summary: text(workshop.summary),
+    changes: list(workshop.changes).map((item) => ({
+      path: String(item.path ?? ""),
+      kind: String(item.kind ?? ""),
+      what: String(item.what ?? ""),
+      why: String(item.why ?? ""),
+    })),
+    diff: text(workshop.diff) ?? "",
+    scripts: list(workshop.scripts).map((item) => ({
+      purpose: String(item.purpose ?? ""),
+      exitCode: num(item.exitCode),
+      script: String(item.script ?? ""),
+    })),
+    modelFiles: texts(workshop.modelFiles),
+    packages: Array.isArray(workshop.packages) ? workshop.packages.length : 0,
+    dataFiles: num(data.fileCount) ?? 0,
+    dataBytes: num(data.bytes) ?? 0,
+    sites: list(workshop.sites).map((item) => ({
+      host: String(item.host ?? ""),
+      allowed: item.allowed === true,
+      bytesDown: num(item.bytesDown) ?? 0,
+    })),
+  };
+}
+
 function runsFrom(result: Record<string, unknown>): RunSpreadSummary | null {
   const values = Array.isArray(result.observedValues)
     ? result.observedValues.map(num).filter((value): value is number => value !== null)
     : [];
   if (values.length === 0) return null;
-  return { values, mean: num(result.observedMean), halfWidth: num(result.intervalHalfWidth) };
+  return { values, mean: num(result.observedMean), halfWidth: num(result.intervalHalfWidth), failed: num(result.failedRepeats) ?? 0 };
 }
 
 /** Reconnect delays after the browser gives up on a stream: 1 s, 2 s, 4 s, then at most 15 s. */
 export const RECONNECT_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
 
 /** Talks to the Run API described in ARCHITECTURE.md section 6.2. */
+const REPORT_ATTEMPTS = 20;
+const REPORT_RETRY_MS = 500;
+
 export class HttpRunClient implements RunClient {
   readonly mode = "live" as const;
   readonly #base: string;
@@ -411,9 +467,13 @@ export class HttpRunClient implements RunClient {
   }
 
   async reportSummary(runId: string): Promise<ReportSummary | null> {
-    const response = await fetch(this.reportUrl(runId)).catch(() => null);
-    if (!response?.ok) return null;
-    return summarizeReport(await response.json().catch(() => null));
+    // The page hears that the study finished just before the report is saved (409 until then), so it asks again for a while.
+    for (let attempt = 1; ; attempt += 1) {
+      const response = await fetch(this.reportUrl(runId)).catch(() => null);
+      if (response?.ok) return summarizeReport(await response.json().catch(() => null));
+      if (response?.status !== 409 || attempt === REPORT_ATTEMPTS) return null;
+      await new Promise((resolve) => setTimeout(resolve, REPORT_RETRY_MS));
+    }
   }
 }
 

@@ -24,6 +24,7 @@ import {
 } from "./context.js";
 import type { PaperClaimResult, Plan, RepositoryMapping, Review } from "./roles.js";
 import type { ClaimTarget } from "./targets.js";
+import type { WorkshopPort, WorkshopRecord } from "./workshop.js";
 import type { EngineerOutcome, StatusDecision } from "./verdict.js";
 
 export type StudyInput = {
@@ -43,6 +44,8 @@ export type MultiAgentDependencies = {
   dependencies: DependencyPort | null;
   images: LabImagePort;
   datasets: DatasetPort | null;
+  /** The online workshop for open papers the ordinary route cannot run (6.14); absent keeps every study offline. */
+  workshop?: WorkshopPort | null;
   config: StudyConfig;
   /** The model behind every agent of this run. Keys stay inside the provider object. */
   chatProvider: ChatProvider;
@@ -90,6 +93,8 @@ export type Study = {
   readonly policyViolations: string[];
   infrastructureFailure: string | null;
   checkpointCount: number;
+  /** False when an online workshop left something behind. */
+  workshopClean: boolean;
   /** The revealed, verified target; null until both locks are recorded. */
   revealed: SealedTarget | null;
   /** The number this study's condition shows the execution agents (null when blind), and the salt of its public hash. */
@@ -130,6 +135,8 @@ export type PlanStageOutput = {
   plan: Plan | null;
   contract: ClaimContract | null;
   reconcileErrors: string[];
+  /** Present when the plan came from the online workshop. */
+  workshop?: WorkshopRecord;
 };
 
 export type PolicyStageOutput = {

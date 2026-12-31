@@ -9,6 +9,7 @@ import { canReplan, replan, replanGuidance } from "../replan.js";
 import { type Plan, PlanSchema } from "../roles.js";
 import { runStage } from "../stage-runner.js";
 import type { PlanStageOutput, PolicyStageOutput, Study } from "../state.js";
+import { inWorkshop, planInWorkshop, postRepair, repairView } from "./workshop.js";
 import { claimMismatch, plannerTarget } from "../targets.js";
 
 /** The lab's folders as absolute paths, so a plan never has to do relative-path arithmetic. */
@@ -37,7 +38,9 @@ export async function makePlan(study: Study): Promise<"approved" | "replan" | "s
       return "stop";
     }
   }
+  const workshop = inWorkshop(study);
   study.planOut = await runStage<PlanStageOutput>(study, "reconciling", async () => {
+    if (workshop) return planInWorkshop(study);
     const handle = await launch(study, "reproduction_planner", {
       stage: "reconciling",
       label: "planner",
@@ -116,6 +119,10 @@ export async function makePlan(study: Study): Promise<"approved" | "replan" | "s
     return { agentId: handle.agentId, status: outcome.status, reason: outcome.reason, plan, contract, reconcileErrors };
   });
   const result = study.planOut;
+  if (workshop && !result.plan) {
+    stopReasons.push(...(result.reconcileErrors.length ? result.reconcileErrors : ["the online workshop did not finish"]));
+    return "stop";
+  }
   if (!result.plan) {
     stopReasons.push(`the Planner did not finish (${result.status}${result.reason ? `: ${result.reason}` : ""})`);
     return "stop";
@@ -148,8 +155,10 @@ export async function makePlan(study: Study): Promise<"approved" | "replan" | "s
       trustedConstraints: config.trustedConstraints,
       target,
       strictOutputPaths: study.planRevision,
+      repaired: result.workshop?.outcome === "frozen",
     });
     if (review.outcome === "approved") {
+      if (result.workshop) postRepair(study, result.workshop);
       board.post({
         kind: "claim_contract",
         authorAgentId: null,
@@ -160,6 +169,7 @@ export async function makePlan(study: Study): Promise<"approved" | "replan" | "s
           contract: executionContract(result.contract!),
           adapter: result.plan!.adapter,
           warnings: review.warnings,
+          ...(result.workshop ? { workshop: repairView(result.workshop) } : {}),
         },
       });
       event("plan_approved", "completed", `Policy review approved the plan (digest ${review.planDigest.slice(0, 12)})`, {

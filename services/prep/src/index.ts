@@ -13,6 +13,7 @@ export * from "./pip-entry.js";
 export * from "./downloader.js";
 export * from "./prep-types.js";
 export { PREP_USER, selectPrepIdentity, type PrepContainerIdentity } from "./identity.js";
-export { PROXY_ALIAS, PROXY_PORT } from "./sandbox.js";
+export { PROXY_ALIAS, PROXY_PORT } from "./egress.js";
+export * from "./workshop.js";
 export { dockerFailure, PREP_LABEL, RUN_LABEL } from "./topology.js";
 export { sha256File } from "./wheel-cache.js";

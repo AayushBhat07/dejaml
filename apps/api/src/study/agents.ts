@@ -26,6 +26,7 @@ import {
 } from "./roles.js";
 import { generation } from "./stage-runner.js";
 import type { Study } from "./state.js";
+import { RepairSchema, WORKSHOP_ENGINEER, WORKSHOP_GRANTS, WORKSHOP_INSTRUCTIONS, WORKSHOP_REVIEW, workshopLimits } from "./workshop.js";
 
 export function stableAgentId(...parts: Array<string | number>): string {
   return `agt_${createHash("sha256").update(parts.join("|")).digest("hex").slice(0, 32)}`;
@@ -40,7 +41,7 @@ export function resultSchemaFor(role: AgentRole, task: Record<string, unknown>):
     case "repository_analyst":
       return RepositoryMappingSchema;
     case "reproduction_planner":
-      return PlanSchema;
+      return kind === "workshop" ? RepairSchema : PlanSchema;
     case "lab_engineer":
       return SubmissionSchema;
     case "debugger":
@@ -76,9 +77,12 @@ export async function launch<T>(
     const handle = await runtime.resumeAgent(agentId);
     return { agentId, done: handle.done as Promise<AgentOutcome<T>> };
   }
-  const base = (target ? TARGETED_INSTRUCTIONS[role] : undefined) ?? INSTRUCTIONS[role];
+  const standing = (target ? TARGETED_INSTRUCTIONS[role] : undefined) ?? INSTRUCTIONS[role];
+  const repaired = study.ctx.contract?.dataset.source.kind === "workshop";
+  const note = !repaired ? null : role === "independent_reviewer" ? WORKSHOP_REVIEW : role === "lab_engineer" ? WORKSHOP_ENGINEER : null;
+  const base = options.workshop ? WORKSHOP_INSTRUCTIONS : note ? `${standing}\n${note}` : standing;
   const instructions =
-    planRevision && role === "reproduction_planner"
+    planRevision && role === "reproduction_planner" && !options.workshop
       ? `${base}\n${PLAN_REVISION_PATHS}`
       : planRevision && role === "independent_reviewer"
         ? `${base}\n${PLAN_REVISION_REVIEW}`
@@ -100,17 +104,21 @@ export async function launch<T>(
       study.shown && !study.revealed && SHOWN_ROLES.has(role)
         ? { ...options.inputs, ...paperResultInput(condition, study.shown) }
         : options.inputs,
-    grants: [...ROLE_GRANTS[role]],
+    grants: [...(options.workshop ? WORKSHOP_GRANTS : ROLE_GRANTS[role])],
     // Plan revision mode also reminds every agent to finish when its last few turns remain.
     limits: {
       ...ROLE_LIMITS[role],
       ...(planRevision ? { finishReminderTurns: 4, finishOnlyTurns: 3 } : {}),
       ...(config.contextTokens ? contextLimits(config.contextTokens) : {}),
-      ...(config.agentWallClockScale && config.agentWallClockScale !== 1 && ROLE_LIMITS[role].maxWallMs
+      ...(options.workshop ? workshopLimits(options.workshop) : {}),
+      ...(!options.workshop && config.agentWallClockScale && config.agentWallClockScale !== 1 && ROLE_LIMITS[role].maxWallMs
         ? { maxWallMs: ROLE_LIMITS[role].maxWallMs * config.agentWallClockScale }
         : {}),
     },
-    result: { schema: options.schema, description: RESULT_DESCRIPTIONS[role] },
+    result: {
+      schema: options.schema,
+      description: options.workshop ? "The working repair with every change, or blocked with the reason." : RESULT_DESCRIPTIONS[role],
+    },
     provider,
   });
   return { agentId, done: handle.done };

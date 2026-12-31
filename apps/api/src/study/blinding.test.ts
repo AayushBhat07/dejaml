@@ -7,6 +7,7 @@ import {
   findValue,
   implausibleValue,
   lockObservation,
+  metricDirection,
   type Observation,
   revealTarget,
   riggedAdapter,
@@ -197,6 +198,8 @@ describe("leak detection", () => {
 
   it("withholds every form in text and JSON", () => {
     expect(withholdValue(SENTINEL, "fraction", "got 0.3142 (31.42%), not 0.5")).toBe("got [withheld] ([withheld]%), not 0.5");
+    expect(withholdValue(0.98, "fraction", "AUC 0 . 98 and 98 .0%, not 0 . 95")).toBe("AUC [withheld] and [withheld]%, not 0 . 95");
+    expect(findValue(SENTINEL, "fraction", "got 0 . 3142")).toBe("0.3142");
     expect(withholdInJson(SENTINEL, "fraction", { a: [`x ${SENTINEL}`], b: SENTINEL, c: 2 })).toEqual({
       a: ["x [withheld]"],
       b: null,
@@ -236,6 +239,11 @@ describe("leak detection", () => {
 });
 
 describe("execution view", () => {
+  it("knows that a negative log-likelihood is better when lower", () => {
+    expect(["test NLL", "negative log-likelihood", "CRPS"].map(metricDirection)).toEqual(Array(3).fill("lower_is_better"));
+    expect(["accuracy", "log-likelihood"].map(metricDirection)).toEqual(Array(2).fill("higher_is_better"));
+  });
+
   it("drops the reported value, tolerance and paper reference, and adds the metric's direction", () => {
     const view = executionContract({
       schemaVersion: 1,

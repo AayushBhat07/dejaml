@@ -92,9 +92,13 @@ export function reconcile(input: {
   return { ok: true, contract: parsed.data, adapter: plan.adapter };
 }
 
-/** Whitespace- and compatibility-normalized text, so PDF line breaks and ligatures do not matter. */
+/** Whitespace- and compatibility-normalized text, so PDF line breaks, ligatures and split decimals (`71 . 9`) do not matter. */
 function normalizeText(text: string): string {
-  return text.normalize("NFKC").replace(/\s+/gu, " ").trim();
+  return text
+    .normalize("NFKC")
+    .replace(/\s+/gu, " ")
+    .replace(/(\d) \. ?(?=\d)/gu, "$1.")
+    .trim();
 }
 
 /** The claim's excerpt must be copied from its page and contain the reported value as a number. */
@@ -156,6 +160,8 @@ export function reviewPolicy(input: {
   target?: ClaimTarget | null;
   /** Refuse an output argument that misses the metric file; otherwise it is only a warning (the published protocol). */
   strictOutputPaths?: boolean;
+  /** The frozen workshop this plan came from, when it did; only then may the plan name one as its source. */
+  repaired?: boolean;
 }): PolicyReview {
   const { contract, adapter } = input;
   const blocked: string[] = [];
@@ -231,6 +237,9 @@ export function reviewPolicy(input: {
       unusable.push(`the dataset comes from package ${source.package}, which the plan must pin exactly (${source.package}==<version>)`);
     if (source.path.split("/").includes("..") || source.path.startsWith("/"))
       unusable.push("the dataset path inside the package must be relative");
+  } else if (source.kind === "workshop") {
+    if (!input.repaired) blocked.push("the plan names a workshop that this study did not freeze");
+    warnings.push("the paper was made to run in the online workshop; the result can be at most partially reproduced");
   } else {
     let host = "";
     try {
@@ -247,8 +256,10 @@ export function reviewPolicy(input: {
     if (source.sha256 === null) blocked.push("a downloaded dataset needs its SHA-256; unchecksummed data is not used");
   }
 
-  // Dependencies: no URLs, paths, source builds, or GPU packages.
-  if (input.dependencies) {
+  // Dependencies: no URLs, paths, source builds, or GPU packages. A workshop environment is already built, checked and frozen.
+  if (source.kind === "workshop") {
+    // Nothing left to prepare.
+  } else if (input.dependencies) {
     const screen = input.dependencies.screen(
       [...contract.environment.requirements, ...contract.environment.compatibilityConstraints.map((item) => item.requirement)],
       contract.environment.platform,

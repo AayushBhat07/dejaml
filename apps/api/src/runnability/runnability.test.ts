@@ -6,7 +6,7 @@ import { buildRepositoryManifest, RepositoryIntakeError, type RepositoryReceipt 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { paperPdf } from "../stand-ins.js";
-import { cachedChecker, checkRunnability, type RunnabilityReport } from "./check.js";
+import { cachedChecker, checkRunnability, rankCandidates, type RunnabilityReport } from "./check.js";
 import { assessSignals, verdictOf, type Finding } from "./signals.js";
 
 const COMMIT = "a".repeat(40);
@@ -85,6 +85,29 @@ describe("up-front runnability check", () => {
     expect(await readdir(join(work, "checks"))).toEqual([]);
   });
 
+  it("takes the repository the authors call their own over one they only cite more often", () => {
+    const candidate = (name: string, pages: number[]) => ({
+      repositoryUrl: `https://github.com/x/${name}`,
+      owner: "x",
+      name,
+      occurrences: pages.map((pageNumber) => ({ pageNumber, rawUrl: name })),
+    });
+    const pages = ["We compare with github.com/x/baseline.", "Our code is available at\ngithub.com/x/ours."];
+    const paper = { pages: pages.map((text, index) => ({ pageNumber: index + 1, text, charCount: text.length })) } as never;
+    expect(rankCandidates(paper, [candidate("baseline", [1, 1]), candidate("ours", [2])]).map((item) => item.name)).toEqual([
+      "ours",
+      "baseline",
+    ]);
+
+    // The phrase can point at a footnote further down the page.
+    const noted = [
+      "Code for our experiments can be found on GitHub. 5 We test 12 measures. 5 https://github.com/x/ours 8",
+      "See 6 https://github.com/x/baseline and 6 https://github.com/x/baseline",
+    ];
+    const footnotes = { pages: noted.map((text, index) => ({ pageNumber: index + 1, text, charCount: text.length })) } as never;
+    expect(rankCandidates(footnotes, [candidate("baseline", [2, 2]), candidate("ours", [1])])[0]?.name).toBe("ours");
+  });
+
   it("blocks R-only code", async () => {
     const report = await check({ "analysis.R": "library(randomForest)\n", DESCRIPTION: "Package: x\n" });
     expect(report.verdict).toBe("blocked");
@@ -126,6 +149,20 @@ describe("up-front runnability check", () => {
     }).findings;
     expect(findings.find((item) => item.id === "dataset")?.status).toBe("warn");
     expect(verdictOf(findings)).toBe("uncertain");
+
+    // A results or metadata JSON that names ImageNet is not code that trains on it.
+    const mentioned = await check({
+      "train.py": "import pandas\n",
+      "meta/datasets.json": '{"name": "ImageNet"}\n',
+      "data/x.csv": "a\n1\n",
+    });
+    expect(byId(mentioned, "dataset")?.status).not.toBe("block");
+
+    // Saved predictions the repository ships in `data/imagenet/` are not the dataset; loading the dataset itself still blocks.
+    const shipped = { "data/imagenet/model.json": "{}\n", "table.py": "for fn in glob(f'data/imagenet/*.json'):\n  pass\n" };
+    expect(byId(await check(shipped), "dataset")?.status).not.toBe("block");
+    const both = await check({ ...shipped, "train.py": "from torchvision.datasets import ImageNet\n" });
+    expect(byId(both, "dataset")).toMatchObject({ status: "block", evidence: ["train.py"] });
 
     // ImageNet as the source of pretrained weights is not training on ImageNet.
     const pretrained = await check({ "train.py": "# backbone: ResNet-18 pretrained on ImageNet\nimport torch\n", "data/x.csv": "a\n1\n" });

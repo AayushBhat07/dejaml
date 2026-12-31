@@ -4,10 +4,13 @@ import { launch } from "./agents.js";
 import { withhold } from "./blinding-session.js";
 import { releasePrepared } from "./prepared-files.js";
 import { type SupervisorCheckpoint, SupervisorCheckpointSchema } from "./roles.js";
+import { inWorkshop } from "./stages/workshop.js";
 import type { Study } from "./state.js";
 
 export function canReplan(study: Study, reason: StageRetryReason): boolean {
   const { runId, stages, config } = study;
+  // A repaired paper has one try: its plan came from the workshop, not the Planner.
+  if (inWorkshop(study)) return false;
   const used = new Set(
     stages
       .transitions(runId)

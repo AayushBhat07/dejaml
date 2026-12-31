@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "image": "dejaml/python-workshop",
+  "version": "0.1.0",
+  "baseRepository": "docker.io/library/python",
+  "bases": {
+    "3.10": {
+      "tag": "3.10-trixie",
+      "pythonVersion": "3.10.22",
+      "index": "sha256:c10791e6f69086d5216f7b5d3b839929c454e24305867ed9bc5152f0355b5423",
+      "platforms": {
+        "linux/amd64": "sha256:1e6c6bf3c26f586f312cb8da3de3dd8d56c1950eb5dfd59e68630e60df0e3550",
+        "linux/arm64": "sha256:ffbae93c2b077b8d5b35b237b5e62d6dda6f31aef46e9e1779d60f9bf3bc0758"
+      }
+    },
+    "3.11": {
+      "tag": "3.11-trixie",
+      "pythonVersion": "3.11.18",
+      "index": "sha256:451ded09f0f625f8e484ce55d0652460361878e613687bd20609d83e1f3d888e",
+      "platforms": {
+        "linux/amd64": "sha256:7e5e943bb4b904fac84d670c51f6f0417b73ddde9c5fd0ca8edc44d8f5ad3288",
+        "linux/arm64": "sha256:7f899450468b083572167b5a0b6128b7f935a79abc21c71076e0132cf038c5e7"
+      }
+    },
+    "3.12": {
+      "tag": "3.12-trixie",
+      "pythonVersion": "3.12.16",
+      "index": "sha256:6a5147c10864953ec4f0bfb231392018cf6eef451f6226a1355f8009864d4a31",
+      "platforms": {
+        "linux/amd64": "sha256:389e902ef17f72e4f0675962b09a07e584f26fab3d15f927926cade9dfcfa6c4",
+        "linux/arm64": "sha256:2edcebb6397193af2e32c0095f2ce893a5c1c146ad7f0204c3c0bae6839e153c"
+      }
+    },
+    "3.13": {
+      "tag": "3.13-trixie",
+      "pythonVersion": "3.13.18",
+      "index": "sha256:c755b9da2bbf247d2ee0b9ea65436657f28b6e16fe086a8f5a3db99eea1d46de",
+      "platforms": {
+        "linux/amd64": "sha256:4ca8423dfe2f83e052f303093f7276642b5a493bec8dbb9bf57df3630ef4e115",
+        "linux/arm64": "sha256:ff193a07a7f08027463353cfe9a00e8decf42ce0cac54bc4b6f51d51f70c5a1f"
+      }
+    }
+  }
+}

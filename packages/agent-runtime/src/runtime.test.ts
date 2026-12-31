@@ -239,6 +239,17 @@ describe("BoundedAgentRuntime", () => {
     expect(byTools.reason).toMatch(/tool-call limit/u);
   });
 
+  it("lets an agent that used all its tool calls in one turn still hand in its answer", async () => {
+    const burst = { calls: Array.from({ length: 4 }, () => ({ name: "board_read", input: {} })) };
+    const { runtime, runId, providers } = setup({ a: [burst, { calls: [{ name: "finish", input: { answer: "from three reads" } }] }] });
+    const outcome = await (await runtime.startAgent(task(runId, "a", { limits: { maxToolCalls: 3 } }))).done;
+    expect(outcome).toMatchObject({ status: "completed", result: { answer: "from three reads" } });
+    const last = providers.get("a")!.requests[1]!;
+    expect(last.tools.map((tool) => tool.name)).toEqual(["finish", "give_up"]);
+    const told = last.messages.at(-1)!;
+    expect(told.role === "tool" ? told.content : "").toMatch(/tool-call limit is reached\. Call finish now/u);
+  });
+
   it("enforces token and time limits", async () => {
     const loop = Array.from({ length: 10 }, () => ({ calls: [{ name: "board_read", input: {} }] }));
     const { runtime, runId } = setup({ a: loop, b: [{ calls: [{ name: "lab_list", input: {} }] }] }, [echo, slowTool("lab_list", 200)]);

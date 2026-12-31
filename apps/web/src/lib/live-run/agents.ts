@@ -254,7 +254,10 @@ function nativeWaitingReason(role: Role, context: ReasonContext): string {
       return missing.length ? `Waiting for the ${missing.join(" and the ")} to finish.` : "Both analyses are in; planning starts next.";
     }
     case "lab_engineer":
-      if (ended) return "Did not start: no plan was approved for execution.";
+      if (ended)
+        return context.planApproved
+          ? "Did not start: the plan was approved, but the study ended before the lab was ready."
+          : "Did not start: no plan was approved for execution.";
       if (context.planApproved) return "The plan is approved; waiting for the lab image and dependency preparation.";
       return of("reproduction_planner").length
         ? "Waiting for an approved plan: the Planner's plan must pass policy review first."
